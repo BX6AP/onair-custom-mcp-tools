@@ -598,6 +598,188 @@ std::vector<Tool> makeTools() {
     }
     {
         Tool t;
+        t.name = "set_frequency"; t.title = "Set the frequency only";
+        t.description = "Set the current radio's frequency (MHz) and nothing else: unlike tune it never starts the receiver and never changes which radio is selected; if the receiver is stopped, the frequency is set for when it starts (or the host says it cannot). The status comes back, so the device and the running state can be checked against before.";
+        t.schema = Schema().add("frequency_mhz", prop("number", "Frequency in MHz, e.g. 162.3625."), true).done();
+        t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            double hz = 0;
+            freqArg(a, hz);
+            std::string err;
+            if (!c.host.setFrequencyHz(hz, err)) throw ToolError("set_frequency: " + err);
+            return statusSummary(c);
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "set_gain"; t.title = "Set the gain";
+        t.description = "Set the receiver gain in dB (this turns the AGC off). For a fixed-gain measurement (for example VDES level work) use this, not the AGC. Returns the gain the receiver reports afterwards.";
+        t.schema = Schema().add("gain_db", prop("number", "Total gain in dB (the host checks it against the radio's own range; some radios accept a negative gain)."), true).done();
+        t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            const double db = needNum(a, "gain_db");
+            if (!std::isfinite(db)) throw ToolError("gain_db must be a number");
+            std::string err;
+            if (!c.host.setGainDb(db, err)) throw ToolError("gain: " + err);
+            Json st = statusSummary(c);
+            Json o = Json::object();
+            o.setNum("gain_db", st.numOr("gainDb", db));
+            o.set("status", st);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "set_sample_rate"; t.title = "Set the sample rate";
+        t.description = "Set the radio's sample rate in Hz (0 = automatic). A wider rate covers more spectrum at once; the signal identifier and scan_band use it. Returns the rate the receiver reports afterwards.";
+        t.schema = Schema().add("sample_rate_hz", prop("number", "Sample rate in Hz; 0 = automatic."), true).done();
+        t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            const double hz = needNum(a, "sample_rate_hz");
+            if (!std::isfinite(hz) || hz < 0) throw ToolError("sample_rate_hz must be 0 or more (0 = automatic)");
+            std::string err;
+            if (!c.host.setSampleRateHz(hz, err)) throw ToolError("sample rate: " + err);
+            Json st = statusSummary(c);
+            Json o = Json::object();
+            o.setNum("sample_rate_hz", st.numOr("sampleRateHz", hz));
+            o.set("status", st);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "set_bandwidth"; t.title = "Set the channel bandwidth";
+        t.description = "Set the channel bandwidth in Hz (where the mode supports it). Use set_capture_bandwidth for the custom capture bandwidth of the current mode instead. Returns the bandwidth that was set.";
+        t.schema = Schema().add("bandwidth_hz", prop("number", "Channel bandwidth in Hz (positive)."), true).done();
+        t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            const double hz = needNum(a, "bandwidth_hz");
+            if (!std::isfinite(hz) || hz <= 0) throw ToolError("bandwidth_hz must be positive");
+            std::string err;
+            if (!c.host.setBandwidthHz(hz, err)) throw ToolError("bandwidth: " + err);
+            Json o = Json::object();
+            o.setNum("bandwidth_hz", hz);
+            o.set("status", statusSummary(c));
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "set_capture_bandwidth"; t.title = "Set the capture bandwidth";
+        t.description = "Set the custom capture bandwidth of the current mode in Hz: any positive width (the radio's sample rate and filter follow it); 0 = the mode's own bandwidth again. Returns the bandwidth that was set.";
+        t.schema = Schema().add("capture_bandwidth_hz", prop("number", "Custom capture bandwidth in Hz; 0 = the mode's own bandwidth."), true).done();
+        t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            const double hz = needNum(a, "capture_bandwidth_hz");
+            if (!std::isfinite(hz) || hz < 0) throw ToolError("capture_bandwidth_hz must be 0 or more (0 = the mode's own bandwidth)");
+            std::string err;
+            if (!c.host.setCaptureBandwidthHz(hz, err)) throw ToolError("capture bandwidth: " + err);
+            Json o = Json::object();
+            o.setNum("capture_bandwidth_hz", hz);
+            o.set("status", statusSummary(c));
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "set_auto_gain"; t.title = "Turn automatic gain on or off";
+        t.description = "Turn automatic gain (AGC) on or off. Turn it off (with set_gain for a fixed value) for a level measurement, where the gain must not move. Returns the AGC state the receiver reports afterwards.";
+        t.schema = Schema().add("enabled", prop("boolean", "True: automatic gain on; false: off."), true).done();
+        t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            if (!a.has("enabled")) throw ToolError("give enabled (true or false)");
+            const bool on = a.boolOr("enabled", false);
+            std::string err;
+            if (!c.host.setAutoGain(on, err)) throw ToolError("auto gain: " + err);
+            Json st = statusSummary(c);
+            Json o = Json::object();
+            o.setBool("auto_gain", st.boolOr("agc", on));
+            o.set("status", st);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "set_volume"; t.title = "Set the volume";
+        t.description = "Set the audio volume from 0 (silent) to 1 (full). The value is clamped to that range. Returns the volume the host reports afterwards.";
+        t.schema = Schema().add("level", prop("number", "Volume from 0 (silent) to 1 (full)."), true).done();
+        t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            double lv = needNum(a, "level");
+            if (!std::isfinite(lv)) throw ToolError("level must be a number from 0 to 1");
+            lv = std::max(0.0, std::min(1.0, lv));
+            std::string err;
+            if (!c.host.setVolume(lv, err)) throw ToolError("volume: " + err);
+            Json o = Json::object();
+            const std::string aj = c.host.audioJson();
+            if (!aj.empty()) {
+                const Json au = hostJson(aj);
+                o.setNum("level", au.numOr("volume", lv));
+                o.set("audio", au);
+            } else o.setNum("level", lv);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "set_mute"; t.title = "Mute or unmute";
+        t.description = "Mute (true) or unmute (false) the audio. Returns the mute state the host reports afterwards.";
+        t.schema = Schema().add("muted", prop("boolean", "True: muted; false: sound on."), true).done();
+        t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            if (!a.has("muted")) throw ToolError("give muted (true or false)");
+            const bool m = a.boolOr("muted", false);
+            std::string err;
+            if (!c.host.setMute(m, err)) throw ToolError("mute: " + err);
+            Json o = Json::object();
+            const std::string aj = c.host.audioJson();
+            if (!aj.empty()) {
+                const Json au = hostJson(aj);
+                o.setBool("muted", au.boolOr("muted", m));
+                o.set("audio", au);
+            } else o.setBool("muted", m);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "set_squelch"; t.title = "Set the squelch";
+        t.description = "Set the squelch of the General receiver (on or off, automatic level or a fixed level in dB). The host only offers this on the General receiver mode; on any other mode it says so. Returns the values that were set.";
+        t.schema = Schema()
+                       .add("enabled", prop("boolean", "True: squelch on; false: off."), true)
+                       .add("auto_level", prop("boolean", "True: the level follows the noise (default false)."))
+                       .add("level_db", prop("number", "Fixed squelch level in dB (used when auto_level is false)."))
+                       .done();
+        t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            if (!a.has("enabled")) throw ToolError("give enabled (true or false)");
+            const bool on = a.boolOr("enabled", false);
+            const bool al = a.boolOr("auto_level", false);
+            if (on && !al && !a.has("level_db")) throw ToolError("give level_db (a fixed level in dB) when auto_level is false");
+            const double lv = a.numOr("level_db", 0);
+            if (!std::isfinite(lv) || lv <= -140 || lv >= 20) throw ToolError("level_db must be between -140 and 20");
+            std::string err;
+            if (!c.host.setSquelch(on, al, lv, err)) throw ToolError("squelch: " + err);
+            Json o = Json::object();
+            o.setBool("enabled", on);
+            o.setBool("auto_level", al);
+            o.setNum("level_db", lv);
+            const std::string aj = c.host.audioJson();
+            if (!aj.empty()) o.set("audio", hostJson(aj));
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
         t.name = "start_receiver"; t.title = "Start the receiver";
         t.description = "Start the receiver on the selected radio (or the radio with the given index) in the current mode and frequency.";
         t.schema = Schema().add("device", prop("integer", "Radio index from list_radios (optional).")).done();
@@ -883,6 +1065,343 @@ std::vector<Tool> makeTools() {
     }
     {
         Tool t;
+        t.name = "get_dmr"; t.title = "DMR parameters";
+        t.description = "Every parameter of the DMR channel being decoded: colour code, slot state, signal quality and error counters, plus the call log (talkgroup, radio ID, talker alias, emergency, privacy), the text messages and the GPS (LRRP) fixes. Only when the running mode is DMR; otherwise it says which mode is running. The call, message and fix lists are newest first and capped, so a busy channel stays under the result limit.";
+        t.schema = Schema()
+                       .add("max_calls", prop("integer", "How many of the newest calls to return (default 20, at most 100)."))
+                       .add("max_messages", prop("integer", "How many of the newest text messages to return (default 16, at most 16)."))
+                       .add("max_locations", prop("integer", "How many of the newest GPS (LRRP) fixes to return (default 20, at most 100)."))
+                       .add("include_eye", prop("boolean", "Also return the eye symbol values (default false)."))
+                       .add("include_spectrum", prop("boolean", "Also return the channel spectrum bins (default false)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            const Json tel = modeFields(c, "DMR", {"cc", "callLog"});
+            const size_t maxCalls = (size_t)std::max(0.0, std::min(100.0, a.numOr("max_calls", 20)));
+            const size_t maxMsg = (size_t)std::max(0.0, std::min(16.0, a.numOr("max_messages", 16)));
+            const size_t maxLoc = (size_t)std::max(0.0, std::min(100.0, a.numOr("max_locations", 20)));
+            // the scalar DMR state: every telemetry field except the big lists
+            Json dmr = Json::object();
+            for (const auto& kv : tel.obj) {
+                bool isBig = false;
+                for (const char* b : {"eye", "spectrumDb", "callLog", "messages", "locations", "recentBursts"})
+                    if (kv.first == b) { isBig = true; break; }
+                if (!isBig) dmr.set(kv.first, kv.second);
+            }
+            const Json* calls = tel.get("callLog");
+            const Json* msgs = tel.get("messages");
+            const Json* locs = tel.get("locations");
+            const size_t nCalls = calls && calls->isArr() ? calls->arr.size() : 0;
+            const size_t nMsgs = msgs && msgs->isArr() ? msgs->arr.size() : 0;
+            const size_t nLocs = locs && locs->isArr() ? locs->arr.size() : 0;
+            Json counts = Json::object();
+            counts.setNum("calls_total", (double)nCalls);
+            counts.setNum("messages_total", (double)nMsgs);
+            counts.setNum("locations_total", (double)nLocs);
+            counts.setNum("calls_returned", (double)std::min(maxCalls, nCalls));
+            counts.setNum("messages_returned", (double)std::min(maxMsg, nMsgs));
+            counts.setNum("locations_returned", (double)std::min(maxLoc, nLocs));
+            Json o = Json::object();
+            o.set("status", statusSummary(c));
+            o.set("dmr", dmr);
+            o.set("calls", newestFirst(calls, maxCalls));
+            o.set("messages", newestFirst(msgs, maxMsg));
+            o.set("locations", newestFirst(locs, maxLoc));
+            o.set("counts", counts);
+            if (a.boolOr("include_eye", false) && tel.has("eye")) o.set("eye", *tel.get("eye"));
+            if (a.boolOr("include_spectrum", false) && tel.has("spectrumDb")) o.set("spectrumDb", *tel.get("spectrumDb"));
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "reset_dmr_stats"; t.title = "Reset the DMR counters";
+        t.description = "Zero the DMR receiver's cumulative counters (blocksOk, blocksBad, calls and the other telemetry tallies), so measurements after a change start clean; the counters as reset come back. The call log, the messages and the locations are NOT cleared, and the BER estimator keeps its state. Only meaningful in DMR mode, but harmless to call whenever the host has a DMR receiver.";
+        t.schema = Schema().done();
+        t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            std::string out, err;
+            if (!c.host.resetDmrStats(out, err)) throw ToolError("reset_dmr_stats: " + err);
+            return hostJson(out);
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_dmr_bursts"; t.title = "Raw DMR bursts";
+        t.description = "The most recent raw DMR bursts (DMR mode only): each burst's 264 raw bits as 66 hex characters (33 bytes, most-significant bit first), its type (\"Voice A\", \"CSBK\", \"Idle\", \"RC\", \"unknown\", \"bad slot type\") and the time in seconds since the receiver started. Newest first, capped by max_bursts (at most 32). A burst with no recognisable structure is not kept. Only when the running mode is DMR; otherwise it says which mode is running.";
+        t.schema = Schema()
+                       .add("max_bursts", prop("integer", "How many of the newest raw bursts to return (default 20, at most 32)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            const Json tel = modeFields(c, "DMR", {"cc", "callLog"});
+            if (!tel.has("recentBursts")) throw ToolError("this build keeps no raw-burst buffer; rebuild the receiver with the get_dmr_bursts change");
+            const size_t maxB = (size_t)std::max(0.0, std::min(32.0, a.numOr("max_bursts", 20)));
+            const Json* bursts = tel.get("recentBursts");
+            const size_t nB = bursts && bursts->isArr() ? bursts->arr.size() : 0;
+            Json counts = Json::object();
+            counts.setNum("bursts_total", (double)nB);
+            counts.setNum("bursts_returned", (double)std::min(maxB, nB));
+            counts.setNum("capacity", 32);
+            Json o = Json::object();
+            o.set("status", statusSummary(c));
+            o.set("bursts", newestFirst(bursts, maxB));
+            o.set("counts", counts);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_ais"; t.title = "AIS vessel table";
+        t.description = "The AIS vessel table (AIS mode only): every vessel the receiver currently tracks (MMSI, name, position, course and speed), most recently heard first. Capped by max_vessels (default 48, at most 200); the counts carry the full total so a capped answer is visible. Only when the running mode is AIS; otherwise it says which mode is running.";
+        t.schema = Schema()
+                       .add("max_vessels", prop("integer", "How many of the most recently heard vessels to return (default 48, at most 200)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            const Json tel = modeFields(c, "AIS", {"vessels"});
+            const size_t maxV = (size_t)std::max(0.0, std::min(200.0, a.numOr("max_vessels", 48)));
+            const Json* vessels = tel.get("vessels");
+            const size_t nV = vessels && vessels->isArr() ? vessels->arr.size() : 0;
+            Json counts = Json::object();
+            counts.setNum("vessels_total", tel.has("vesselCount") ? tel.numOr("vesselCount", (double)nV) : (double)nV);
+            counts.setNum("vessels_returned", (double)std::min(maxV, nV));
+            Json o = Json::object();
+            o.set("status", statusSummary(c));
+            o.set("vessels", firstN(vessels, maxV));
+            o.set("counts", counts);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_vdes"; t.title = "VDES frames and bursts";
+        t.description = "What the VDES receiver has decoded (VDES mode only): the ASM (Application-Specific Message) frames, newest first, and the VDE-TER burst log, newest first, with the frame and burst counters. The two lists are capped separately (max_frames and max_bursts, default 32 each, at most 200) and the counts carry the full totals, so a busy channel stays under the result limit. Only when the running mode is VDES; otherwise it says which mode is running.";
+        t.schema = Schema()
+                       .add("max_frames", prop("integer", "How many of the newest ASM frames to return (default 32, at most 200)."))
+                       .add("max_bursts", prop("integer", "How many of the newest VDE-TER bursts to return (default 32, at most 200)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            const Json tel = modeFields(c, "VDES", {"asms", "bursts"});
+            const size_t maxF = (size_t)std::max(0.0, std::min(200.0, a.numOr("max_frames", 32)));
+            const size_t maxB = (size_t)std::max(0.0, std::min(200.0, a.numOr("max_bursts", 32)));
+            const Json* asms = tel.get("asms");
+            const Json* bursts = tel.get("bursts");
+            const size_t nF = asms && asms->isArr() ? asms->arr.size() : 0;
+            const size_t nB = bursts && bursts->isArr() ? bursts->arr.size() : 0;
+            Json counts = Json::object();
+            counts.setNum("frames_total", (double)nF);
+            counts.setNum("frames_returned", (double)std::min(maxF, nF));
+            counts.setNum("bursts_total", (double)nB);
+            counts.setNum("bursts_returned", (double)std::min(maxB, nB));
+            if (tel.has("blocksOk")) counts.setNum("asm_frames_ok", tel.numOr("blocksOk", 0));
+            if (tel.has("blocksBad")) counts.setNum("asm_frames_bad", tel.numOr("blocksBad", 0));
+            if (tel.has("vdeBursts")) counts.setNum("vde_bursts_seen", tel.numOr("vdeBursts", 0));
+            Json o = Json::object();
+            o.set("status", statusSummary(c));
+            o.set("asm_frames", firstN(asms, maxF));
+            o.set("vde_bursts", firstN(bursts, maxB));
+            o.set("counts", counts);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_adsb"; t.title = "ADS-B aircraft table";
+        t.description = "The ADS-B aircraft table (ADS-B mode only): every aircraft currently tracked (ICAO address, callsign, position, altitude, speed and heading). Capped by max_aircraft (default 48, at most 200); the counts carry the full total so a capped answer is visible. Only when the running mode is ADS-B; otherwise it says which mode is running.";
+        t.schema = Schema()
+                       .add("max_aircraft", prop("integer", "How many aircraft to return (default 48, at most 200)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            const Json tel = modeFields(c, "ADS-B", {"aircraft"});
+            const size_t maxA = (size_t)std::max(0.0, std::min(200.0, a.numOr("max_aircraft", 48)));
+            const Json* aircraft = tel.get("aircraft");
+            const size_t nA = aircraft && aircraft->isArr() ? aircraft->arr.size() : 0;
+            Json counts = Json::object();
+            counts.setNum("aircraft_total", tel.has("aircraftCount") ? tel.numOr("aircraftCount", (double)nA) : (double)nA);
+            counts.setNum("aircraft_returned", (double)std::min(maxA, nA));
+            Json o = Json::object();
+            o.set("status", statusSummary(c));
+            o.set("aircraft", firstN(aircraft, maxA));
+            o.set("counts", counts);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_p25"; t.title = "P25 parameters";
+        t.description = "Every parameter of the P25 channel being decoded (Phase 1 only): NAC, the site (WACN, system ID, RFSS, site), signal quality and error counters, the call log (talkgroup, unit ID, encryption algorithm and key ID, emergency), the decoded control messages, the talkgroups and the trunking grants. Only when the running mode is P25; otherwise it says which mode is running. The lists are newest first and capped, so a busy channel stays under the result limit.";
+        t.schema = Schema()
+                       .add("max_calls", prop("integer", "How many of the newest calls to return (default 20, at most 100)."))
+                       .add("max_events", prop("integer", "How many of the newest decoded control messages to return (default 20, at most 100)."))
+                       .add("max_talkgroups", prop("integer", "How many of the most recently active talkgroups to return (default 20, at most 100)."))
+                       .add("max_tsbks", prop("integer", "How many of the newest trunking control blocks to return (default 20, at most 100)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            int std = -1;
+            const Json tel = modeFields(c, "P25", {"nac", "log", "site"}, &std);
+            if (std == 181) throw ToolError("this is P25 Phase 2 (standard 181); get_p25 covers Phase 1 only");
+            const size_t maxCalls = (size_t)std::max(0.0, std::min(100.0, a.numOr("max_calls", 20)));
+            const size_t maxEv = (size_t)std::max(0.0, std::min(100.0, a.numOr("max_events", 20)));
+            const size_t maxTg = (size_t)std::max(0.0, std::min(100.0, a.numOr("max_talkgroups", 20)));
+            const size_t maxTsbk = (size_t)std::max(0.0, std::min(100.0, a.numOr("max_tsbks", 20)));
+            const Json* calls = tel.get("log");
+            const Json* evs = tel.get("events");
+            const Json* tgs = tel.get("talkgroups");
+            const Json* tsbks = tel.get("tsbks");
+            const size_t nCalls = calls && calls->isArr() ? calls->arr.size() : 0;
+            const size_t nEv = evs && evs->isArr() ? evs->arr.size() : 0;
+            const size_t nTg = tgs && tgs->isArr() ? tgs->arr.size() : 0;
+            const size_t nTsbk = tsbks && tsbks->isArr() ? tsbks->arr.size() : 0;
+            Json counts = Json::object();
+            counts.setNum("calls_total", (double)nCalls);
+            counts.setNum("events_total", (double)nEv);
+            counts.setNum("talkgroups_total", (double)nTg);
+            counts.setNum("tsbks_total", (double)nTsbk);
+            counts.setNum("calls_returned", (double)std::min(maxCalls, nCalls));
+            counts.setNum("events_returned", (double)std::min(maxEv, nEv));
+            counts.setNum("talkgroups_returned", (double)std::min(maxTg, nTg));
+            counts.setNum("tsbks_returned", (double)std::min(maxTsbk, nTsbk));
+            Json o = Json::object();
+            o.set("status", statusSummary(c));
+            o.set("p25", scalarFields(tel, {"adjacent", "idens", "talkgroups", "log", "events", "patches", "affiliations", "tsbks"}));
+            o.set("calls", firstN(calls, maxCalls));
+            o.set("events", firstN(evs, maxEv));
+            o.set("talkgroups", firstN(tgs, maxTg));
+            o.set("tsbks", newestFirst(tsbks, maxTsbk));
+            o.set("counts", counts);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_nxdn"; t.title = "NXDN parameters";
+        t.description = "Every parameter of the NXDN channel being decoded: the radio access number (RAN), the baud (NXDN48 or NXDN96), signal quality and error counters, the site, and the call log (radio ID, talkgroup, cipher and key ID, status text, short data). Only when the running mode is NXDN; otherwise it says which mode is running. The lists are newest first and capped.";
+        t.schema = Schema()
+                       .add("max_calls", prop("integer", "How many of the newest calls to return (default 20, at most 100)."))
+                       .add("max_events", prop("integer", "How many of the newest decoded control messages to return (default 20, at most 100)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            const Json tel = modeFields(c, "NXDN", {"ran", "log", "siteInfo"});
+            const size_t maxCalls = (size_t)std::max(0.0, std::min(100.0, a.numOr("max_calls", 20)));
+            const size_t maxEv = (size_t)std::max(0.0, std::min(100.0, a.numOr("max_events", 20)));
+            const Json* calls = tel.get("log");
+            const Json* evs = tel.get("events");
+            const size_t nCalls = calls && calls->isArr() ? calls->arr.size() : 0;
+            const size_t nEv = evs && evs->isArr() ? evs->arr.size() : 0;
+            Json counts = Json::object();
+            counts.setNum("calls_total", (double)nCalls);
+            counts.setNum("events_total", (double)nEv);
+            counts.setNum("calls_returned", (double)std::min(maxCalls, nCalls));
+            counts.setNum("events_returned", (double)std::min(maxEv, nEv));
+            Json o = Json::object();
+            o.set("status", statusSummary(c));
+            o.set("nxdn", scalarFields(tel, {"log", "events"}));
+            o.set("calls", firstN(calls, maxCalls));
+            o.set("events", firstN(evs, maxEv));
+            o.set("counts", counts);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_dstar"; t.title = "D-STAR parameters";
+        t.description = "Every parameter of the D-STAR channel being decoded: header and slow-data counters, signal quality, the current call (MY, UR, repeater, slow-data text, GPS) and the call log, the slow-data messages and the reported positions (D-PRS / NMEA). Only when the running mode is D-STAR; otherwise it says which mode is running. The lists are newest first and capped.";
+        t.schema = Schema()
+                       .add("max_calls", prop("integer", "How many of the newest calls to return (default 20, at most 100)."))
+                       .add("max_messages", prop("integer", "How many of the newest slow-data messages to return (default 16, at most 100)."))
+                       .add("max_positions", prop("integer", "How many of the newest reported positions to return (default 20, at most 100)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            const Json tel = modeFields(c, "D-STAR", {"headersOk", "log", "positions"});
+            const size_t maxCalls = (size_t)std::max(0.0, std::min(100.0, a.numOr("max_calls", 20)));
+            const size_t maxMsg = (size_t)std::max(0.0, std::min(100.0, a.numOr("max_messages", 16)));
+            const size_t maxPos = (size_t)std::max(0.0, std::min(100.0, a.numOr("max_positions", 20)));
+            const Json* calls = tel.get("log");
+            const Json* msgs = tel.get("messages");
+            const Json* poss = tel.get("positions");
+            const size_t nCalls = calls && calls->isArr() ? calls->arr.size() : 0;
+            const size_t nMsgs = msgs && msgs->isArr() ? msgs->arr.size() : 0;
+            const size_t nPos = poss && poss->isArr() ? poss->arr.size() : 0;
+            Json counts = Json::object();
+            counts.setNum("calls_total", (double)nCalls);
+            counts.setNum("messages_total", (double)nMsgs);
+            counts.setNum("positions_total", (double)nPos);
+            counts.setNum("calls_returned", (double)std::min(maxCalls, nCalls));
+            counts.setNum("messages_returned", (double)std::min(maxMsg, nMsgs));
+            counts.setNum("positions_returned", (double)std::min(maxPos, nPos));
+            Json o = Json::object();
+            o.set("status", statusSummary(c));
+            o.set("dstar", scalarFields(tel, {"log", "messages", "positions"}));
+            o.set("calls", firstN(calls, maxCalls));
+            o.set("messages", firstN(msgs, maxMsg));
+            o.set("positions", firstN(poss, maxPos));
+            o.set("counts", counts);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_tetra"; t.title = "TETRA parameters";
+        t.description = "Every parameter of the TETRA cell being decoded: the network identity (MCC, MNC, colour code, location area), the carriers and their services, neighbour cells, and whether the cell uses air-interface encryption. TETRA keeps no call log, subscriber identity or voice: the receiver only reports what the base station broadcasts in the clear, plus clear SDS messages and positions. Only when the running mode is TETRA; otherwise it says which mode is running. The lists are newest first and capped.";
+        t.schema = Schema()
+                       .add("max_cells", prop("integer", "How many of the most recently seen cells to return (default 20, at most 100)."))
+                       .add("max_events", prop("integer", "How many of the newest events to return (default 20, at most 100)."))
+                       .add("max_sds", prop("integer", "How many of the newest clear SDS messages to return (default 20, at most 100)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            const Json tel = modeFields(c, "TETRA", {"cells", "sds"});
+            const size_t maxCells = (size_t)std::max(0.0, std::min(100.0, a.numOr("max_cells", 20)));
+            const size_t maxEv = (size_t)std::max(0.0, std::min(100.0, a.numOr("max_events", 20)));
+            const size_t maxSds = (size_t)std::max(0.0, std::min(100.0, a.numOr("max_sds", 20)));
+            const Json* cells = tel.get("cells");
+            const Json* carriers = tel.get("carriers");
+            const Json* evs = tel.get("events");
+            const Json* sds = tel.get("sds");
+            const size_t nCells = cells && cells->isArr() ? cells->arr.size() : 0;
+            const size_t nCar = carriers && carriers->isArr() ? carriers->arr.size() : 0;
+            const size_t nEv = evs && evs->isArr() ? evs->arr.size() : 0;
+            const size_t nSds = sds && sds->isArr() ? sds->arr.size() : 0;
+            Json car = Json::array();
+            if (carriers && carriers->isArr()) car = *carriers;
+            Json counts = Json::object();
+            counts.setNum("cells_total", (double)nCells);
+            counts.setNum("carriers_total", (double)nCar);
+            counts.setNum("events_total", (double)nEv);
+            counts.setNum("sds_total", (double)nSds);
+            counts.setNum("cells_returned", (double)std::min(maxCells, nCells));
+            counts.setNum("carriers_returned", (double)nCar);
+            counts.setNum("events_returned", (double)std::min(maxEv, nEv));
+            counts.setNum("sds_returned", (double)std::min(maxSds, nSds));
+            Json o = Json::object();
+            o.set("status", statusSummary(c));
+            o.set("tetra", scalarFields(tel, {"carriers", "cells", "events", "sds"}));
+            o.set("cells", firstN(cells, maxCells));
+            o.set("carriers", car);
+            o.set("events", firstN(evs, maxEv));
+            o.set("sds", firstN(sds, maxSds));
+            o.set("counts", counts);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
         t.name = "get_messages"; t.title = "Decoded messages";
         t.description = "Decoded messages and items since a cursor: pager text, ADS-B aircraft, AIS vessels, ACARS, APRS, text from broadcasts, ... each with type, time, mode, frequency and fields. Pass the 'next' value of the previous call as 'since' to get only new ones. Not every host keeps a message stream: if not, use get_decoder_state.";
         t.schema = Schema()
@@ -909,9 +1428,340 @@ std::vector<Tool> makeTools() {
             Json o = Json::object();
             o.setBool("message_stream", true);
             o.setNum("next", (double)cur);
-            o.setBool("gap", gap);
+            // no cursor given: the client asked for the newest events, a fresh start, so a gap
+            // from events the ring dropped long ago is not a gap in this client's stream
+            o.setBool("gap", a.has("since") ? gap : false);
             o.setNum("count", (double)arr.arr.size());
             o.set("messages", arr);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_events"; t.title = "Raw event feed";
+        t.description = "The host's raw event feed: the event lines since a cursor, newest last, with the next cursor and a gap flag, for polling incrementally. This reads the same message stream as get_messages but returns the lines as raw JSON text (one line per event) instead of parsed messages, so a monitor can keep up without re-reading everything. Pass the 'next' value of the previous call as 'since'. If the host keeps no stream it says so and gives the decoder state instead.";
+        t.schema = Schema()
+                       .add("since", prop("integer", "Cursor from the previous call (omit: the most recent events)."))
+                       .add("max", prop("integer", "At most this many (default 50, at most 200)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            uint64_t cur = a.has("since") ? (uint64_t)std::max(0.0, a.numOr("since", 0)) : 0;
+            const size_t mx = (size_t)std::max(1.0, std::min(200.0, a.numOr("max", 50)));
+            std::vector<std::string> lines;
+            bool gap = false;
+            if (!c.host.eventsSince(cur, a.has("since") ? mx : 512, lines, gap)) {
+                uint64_t seq = 0;
+                Json o = Json::object();
+                o.setBool("message_stream", false);
+                o.setStr("note", "This host keeps no message stream; the decoder's live data is in 'decoder'.");
+                o.set("decoder", trimmedTelemetry(hostJson(c.host.telemetryJson(seq))));
+                return o;
+            }
+            Json arr = Json::array();
+            size_t from = lines.size() > mx ? lines.size() - mx : 0;   // no cursor given: the newest ones
+            for (size_t i = from; i < lines.size(); i++) arr.push(Json::string(lines[i]));
+            Json o = Json::object();
+            o.setBool("message_stream", true);
+            o.setNum("next", (double)cur);
+            // no cursor given: the client asked for the newest events, a fresh start, so a gap
+            // from events the ring dropped long ago is not a gap in this client's stream
+            o.setBool("gap", a.has("since") ? gap : false);
+            o.setNum("count", (double)arr.arr.size());
+            o.set("events", arr);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_log"; t.title = "Read the program log";
+        t.description = "The program's own log: the lines the Log panel shows (receiver state changes, decoder slot lock / lost lines, sample-drop and USB warnings, frame-timing lines), each carrying the timestamp the engine put on it, newest last. Pass \"since\" from a previous answer's \"next\" for only the new lines; \"gap\": true means lines were dropped before they could be read. At most \"max\" lines (default 50) and about 40 KB of text come back per call, and \"next\" moves only past the lines actually returned, so nothing is skipped. Reading the log never clears or changes it. A host that keeps no log stream (the headless server for now) says so.";
+        t.schema = Schema()
+                       .add("since", prop("integer", "Cursor from the previous call (omit: the newest lines)."))
+                       .add("max", prop("integer", "At most this many lines (default 50, at most 200)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            const size_t mx = (size_t)std::max(1.0, std::min(200.0, a.numOr("max", 50)));
+            const bool hasSince = a.has("since");
+            uint64_t cur = hasSince ? (uint64_t)std::max(0.0, a.numOr("since", 0)) : 0;
+            std::vector<std::string> lines;
+            bool gap = false;
+            // no cursor: a scratch fetch of the newest lines with no byte budget, trimmed below;
+            // with a cursor the host itself stops at the count and the ~40 KB budget
+            if (!c.host.logSince(cur, hasSince ? mx : 512, hasSince ? 40000 : (size_t)-1, lines, gap)) {
+                Json o = Json::object();
+                o.setBool("log_stream", false);
+                o.setStr("note", "This host keeps no log stream.");
+                return o;
+            }
+            Json arr = Json::array();
+            if (hasSince) {
+                for (const auto& l : lines) arr.push(Json::string(l));
+            } else {
+                // the newest lines within the count and the ~40 KB budget, taken from the end
+                size_t bytes = 0, from = lines.size(), kept = 0;
+                while (from > 0 && kept < mx) {
+                    const size_t need = lines[from - 1].size() + 1;
+                    if (kept > 0 && bytes + need > 40000) break;
+                    bytes += need; from--; kept++;
+                }
+                for (size_t i = from; i < lines.size(); i++) arr.push(Json::string(lines[i]));
+            }
+            Json o = Json::object();
+            o.setBool("log_stream", true);
+            o.setNum("next", (double)cur);
+            o.setBool("gap", hasSince ? gap : false);   // a fresh read is a fresh start, as in get_events
+            o.setNum("count", (double)arr.arr.size());
+            o.set("lines", arr);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "list_memories"; t.title = "List frequency memories";
+        t.description = "The saved frequency memories (name, frequency, mode, group, tags), read only. Use one with tune or set_mode to jump to a known frequency. The host may offer none; then it says so.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            const std::string j = c.host.memoriesJson();
+            if (j.empty()) throw ToolError("this host offers no frequency memories");
+            return hostJson(j);
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_audio"; t.title = "Audio state";
+        t.description = "The audio state: volume (0 to 1) and whether it is muted. Read only; use set_volume and set_mute to change it.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            const std::string j = c.host.audioJson();
+            if (j.empty()) throw ToolError("this host offers no audio state");
+            return hostJson(j);
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_volume"; t.title = "Read the volume";
+        t.description = "The current volume (0 to 1), and whether the sound is muted: the volume field of the audio state get_audio reports. Read only; use set_volume to change it. Hosts with no audio state refuse.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            const std::string j = c.host.audioJson();
+            if (j.empty()) throw ToolError("this host offers no audio state");
+            const Json au = hostJson(j);
+            Json o = Json::object();
+            o.setNum("volume", au.numOr("volume", 0));
+            if (au.has("muted")) o.setBool("muted", au.boolOr("muted", false));
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_squelch"; t.title = "Read the squelch";
+        t.description = "The General receiver's squelch as set_squelch sets it: enabled, whether the level follows the noise (auto_level) and the fixed level in dB. Read only. Hosts without a general receiver say so.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            bool on = false, al = false; double db = 0; std::string err;
+            if (!c.host.squelchState(on, al, db, err)) throw ToolError("get_squelch: " + err);
+            Json o = Json::object();
+            o.setBool("enabled", on);
+            o.setBool("auto_level", al);
+            o.setNum("level_db", db);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_monitor"; t.title = "Read the audio monitor switch";
+        t.description = "Whether the audio monitor (\"Hear this channel\": the tuned channel played through the speakers in any mode) is switched on. Read only; use set_monitor to change it. Hosts with no audio monitor (the headless server) refuse.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            bool on = false; std::string err;
+            if (!c.host.monitorState(on, err)) throw ToolError("get_monitor: " + err);
+            Json o = Json::object();
+            o.setBool("enabled", on);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "set_monitor"; t.title = "Switch the audio monitor";
+        t.description = "Switch the audio monitor (\"Hear this channel\") on or off: the same switch as the app's checkbox, saved the same way. The state after the change comes back. Hosts with no audio monitor (the headless server) refuse.";
+        t.schema = Schema().add("enabled", prop("boolean", "True: monitor on; false: off."), true).done();
+        t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            if (!a.has("enabled")) throw ToolError("give enabled (true or false)");
+            const bool on = a.boolOr("enabled", false);
+            std::string err;
+            if (!c.host.setMonitor(on, err)) throw ToolError("set_monitor: " + err);
+            bool now = on;
+            c.host.monitorState(now, err);
+            Json o = Json::object();
+            o.setBool("enabled", now);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "list_sessions"; t.title = "List sessions";
+        t.description = "The sessions the host knows: calls, threads and tracks, paged. Give a query to narrow them (the host decides what matches). The host may offer none; then it says so.";
+        t.schema = Schema().add("query", prop("string", "Words to narrow the sessions (optional).")).done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            const std::string q = a.strOr("query");
+            const std::string j = c.host.sessionsJson(q.empty() ? std::string() : "q=" + urlEncodeValue(q));
+            if (j.empty()) throw ToolError("this host offers no session list");
+            return hostJson(j);
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_scheduler"; t.title = "Scheduled jobs";
+        t.description = "The scheduled jobs the host knows (read only): what is set to run and when. The host may offer none; then it says so.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            const std::string j = c.host.schedulerJson();
+            if (j.empty()) throw ToolError("this host offers no scheduler");
+            return hostJson(j);
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "add_memory"; t.title = "Add a frequency memory";
+        t.description = "Store one entry in the frequency memory bank, the way the memory editor does: freqHz and name are required; mode, family, stdMode, sampleRateHz, bandwidthHz, radio and gain fill the rest of the entry. The stored entry comes back, and list_memories shows it. Hosts without a memory bank (the headless server) refuse.";
+        t.schema = Schema()
+                       .add("freqHz", prop("number", "The frequency in Hz."), true)
+                       .add("name", prop("string", "The memory's name."), true)
+                       .add("mode", prop("string", "The mode id (for example \"fm\" or \"pocsag\")."))
+                       .add("family", prop("integer", "The mode family number, as in list_modes."))
+                       .add("stdMode", prop("integer", "The engine's standard code for the mode (informative)."))
+                       .add("sampleRateHz", prop("number", "Sample rate in Hz (0: automatic)."))
+                       .add("bandwidthHz", prop("number", "Channel bandwidth in Hz (0: the mode's own)."))
+                       .add("radio", prop("string", "The radio the memory was stored with (informative)."))
+                       .add("gain", prop("number", "Gain in dB, for a radio with one gain control."))
+                       .done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::map<std::string, JsonVal> body;
+            for (const auto& kv : a.obj) {
+                JsonVal v;
+                if (kv.second.isNum()) { v.kind = JsonVal::Num; v.num = kv.second.num; }
+                else if (kv.second.isStr()) { v.kind = JsonVal::Str; v.str = kv.second.str; }
+                else if (kv.second.isBool()) { v.kind = JsonVal::Bool; v.b = kv.second.b; }
+                else continue;
+                body[kv.first] = v;
+            }
+            std::string out, err;
+            if (!c.host.addMemory(body, out, err)) throw ToolError("add_memory: " + err);
+            return hostJson(out);
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "delete_memory"; t.title = "Delete a frequency memory";
+        t.description = "Delete one entry from the frequency memory bank by its id (the id add_memory returned or list_memories shows). Only that one entry is deleted, and the deleted entry comes back as confirmation. An unknown id is an error, never a silent success. Hosts without a memory bank (the headless server) refuse.";
+        t.schema = Schema().add("id", prop("integer", "The memory's id."), true).done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            if (!a.has("id")) throw ToolError("give id (the memory's id)");
+            const double idd = a.numOr("id", -1);
+            if (idd < 0 || idd != std::floor(idd)) throw ToolError("id must be a non-negative integer");
+            std::string out, err;
+            if (!c.host.deleteMemory((uint64_t)idd, out, err)) throw ToolError("delete_memory: " + err);
+            return hostJson(out);
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "edit_memory"; t.title = "Edit a frequency memory";
+        t.description = "Change fields of one memory-bank entry, by its id (from add_memory or list_memories): give only the fields to change (name, freqHz, mode, group, tags); the others keep their values, and the id never changes. The updated entry comes back. An unknown id is an error, never a silent success. Hosts without a memory bank (the headless server) refuse.";
+        t.schema = Schema()
+                       .add("id", prop("integer", "The memory's id."), true)
+                       .add("name", prop("string", "The memory's name."))
+                       .add("freqHz", prop("number", "The frequency in Hz."))
+                       .add("mode", prop("string", "The mode id (for example \"fm\" or \"pocsag\")."))
+                       .add("group", prop("string", "The group heading in the panel."))
+                       .add("tags", prop("string", "Free words separated by commas."))
+                       .done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            if (!a.has("id")) throw ToolError("give id (the memory's id)");
+            const double idd = a.numOr("id", -1);
+            if (idd < 0 || idd != std::floor(idd)) throw ToolError("id must be a non-negative integer");
+            std::map<std::string, JsonVal> body;
+            for (const auto& kv : a.obj) {
+                JsonVal v;
+                if (kv.second.isNum()) { v.kind = JsonVal::Num; v.num = kv.second.num; }
+                else if (kv.second.isStr()) { v.kind = JsonVal::Str; v.str = kv.second.str; }
+                else if (kv.second.isBool()) { v.kind = JsonVal::Bool; v.b = kv.second.b; }
+                else continue;
+                body[kv.first] = v;
+            }
+            std::string out, err;
+            if (!c.host.editMemory((uint64_t)idd, body, out, err)) throw ToolError("edit_memory: " + err);
+            return hostJson(out);
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_memory"; t.title = "Read one frequency memory";
+        t.description = "One entry of the frequency memory bank by its id (from add_memory or list_memories), in the same shape as a list_memories item. An unknown id is an error. Hosts without a memory bank (the headless server) refuse.";
+        t.schema = Schema().add("id", prop("integer", "The memory's id."), true).done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            if (!a.has("id")) throw ToolError("give id (the memory's id)");
+            const double idd = a.numOr("id", -1);
+            if (idd < 0 || idd != std::floor(idd)) throw ToolError("id must be a non-negative integer");
+            std::string out, err;
+            if (!c.host.memoryEntryJson((uint64_t)idd, out, err)) throw ToolError("get_memory: " + err);
+            return hostJson(out);
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_ppm"; t.title = "Read the radio's frequency correction (ppm)";
+        t.description = "The selected radio's frequency correction in ppm: its stored \"ppm\" setting, the radio's clock error (positive when its clock runs fast, so signals show up below their real frequency). The same value the Calibrate frequency wizard and the radio settings show; it is stored per radio and survives restarts. Hosts without the setting (the headless server) refuse.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            double ppm = 0; std::string err;
+            if (!c.host.ppmValue(ppm, err)) throw ToolError("get_ppm: " + err);
+            Json o = Json::object();
+            o.setNum("ppm", ppm);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "set_ppm"; t.title = "Set the radio's frequency correction (ppm)";
+        t.description = "Set the selected radio's frequency correction in ppm: its clock error, positive when its clock runs fast (so to correct a radio whose clock runs 5.5 ppm slow, set -5.5; that is the value the Calibrate frequency wizard would store). It is the radio's own \"ppm\" setting: stored per radio, kept across restarts, and applied to a running receiver as a retune. The range is -200 to +200 ppm. Hosts without the setting (the headless server) refuse.";
+        t.schema = Schema().add("ppm", prop("number", "The radio's clock error in ppm (-200 to +200)."), true).done();
+        t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            const double ppm = needNum(a, "ppm");
+            if (!std::isfinite(ppm) || ppm < -200 || ppm > 200) throw ToolError("set_ppm: ppm must be between -200 and +200");
+            std::string err;
+            if (!c.host.setPpm(ppm, err)) throw ToolError("set_ppm: " + err);
+            Json o = Json::object();
+            o.setNum("ppm", ppm);
             return o;
         };
         add(t);
@@ -1046,6 +1896,385 @@ std::vector<Tool> makeTools() {
     }
     {
         Tool t;
+        t.name = "list_recordings"; t.title = "List recorded files";
+        t.description = "List all IQ and audio recording files in OnAir's recordings directory with size and modification timestamp.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            const std::string j = c.host.listRecordingsJson();
+            Json o = Json::object();
+            o.set("recordings", hostJson(j));
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "delete_recording"; t.title = "Delete a recorded file";
+        t.description = "Delete a specific recording file by name from OnAir's recordings directory.";
+        t.schema = Schema().add("name", prop("string", "File name to delete (e.g. onair_20261114_120000.wav)."), true).done();
+        t.destructive = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string name = a.strOr("name");
+            if (name.empty()) throw ToolError("missing file name");
+            std::string err;
+            if (!c.host.deleteRecording(name, err)) throw ToolError(err);
+            Json o = Json::object();
+            o.setBool("deleted", true);
+            o.setStr("name", name);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "add_recording_marker"; t.title = "Add marker or note to recording";
+        t.description = "Add a timestamped tag or note marker to a recording for later reference in .onair-tags.tsv.";
+        t.schema = Schema()
+                       .add("file", prop("string", "Recording file name."), true)
+                       .add("tag", prop("string", "Tag label (e.g. #vdes, #emergency, #dx)."), true)
+                       .add("note", prop("string", "Descriptive note."), false)
+                       .done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string file = a.strOr("file");
+            std::string tag = a.strOr("tag");
+            std::string note = a.strOr("note");
+            if (file.empty() || tag.empty()) throw ToolError("file and tag are required");
+            std::string err;
+            if (!c.host.addRecordingMarker(file, tag, note, err)) throw ToolError(err);
+            Json o = Json::object();
+            o.setBool("marked", true);
+            o.setStr("file", file);
+            o.setStr("tag", tag);
+            if (!note.empty()) o.setStr("note", note);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "export_iq_data"; t.title = "Export raw IQ complex samples";
+        t.description = "Export a recent slice of complex IQ samples for offline signal analysis, FFT, or constellation evaluation.";
+        t.schema = Schema().add("max_samples", prop("integer", "Maximum number of complex samples (default 512, max 4096).")).done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            int maxN = (int)a.numOr("max_samples", 512);
+            const std::string j = c.host.exportIqJson(maxN);
+            Json o = Json::object();
+            o.set("iq_data", hostJson(j));
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_signal_quality"; t.title = "Detailed RF signal quality metrics";
+        t.description = "Detailed physical-layer RF quality metrics: SNR, MER, EVM, frequency offset, and synchronization lock status.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            const std::string j = c.host.signalQualityJson();
+            Json o = Json::object();
+            o.set("quality", hostJson(j));
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_performance_stats"; t.title = "Engine performance statistics";
+        t.description = "Engine performance statistics: sample rate, buffer state, drops, and recording status.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            const std::string j = c.host.performanceStatsJson();
+            Json o = Json::object();
+            o.set("performance", hostJson(j));
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "switch_device"; t.title = "Switch active SDR radio device";
+        t.description = "Switch the active SDR radio or input source by device index (from list_radios).";
+        t.schema = Schema().add("device", prop("integer", "Radio index from list_radios."), true).done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            int dev = (int)needNum(a, "device");
+            std::string err;
+            if (!c.host.start(dev, err)) throw ToolError("failed to switch radio: " + err);
+            Json o = Json::object();
+            o.set("status", hostJson(c.host.statusJson()));
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "export_memories"; t.title = "Export frequency memories";
+        t.description = "Export all frequency memories in JSON format.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            const std::string j = c.host.memoriesJson();
+            Json o = Json::object();
+            o.set("memories", hostJson(j));
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "pause_recording"; t.title = "Pause active recording";
+        t.description = "Temporarily pause sample writing to the active recording file without closing the file session.";
+        t.schema = Schema().done();
+        t.fn = [](ToolCtx& c, const Json&) {
+            std::string err;
+            if (!c.host.recordPause(err)) throw ToolError(err);
+            Json o = Json::object();
+            o.setBool("paused", true);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "resume_recording"; t.title = "Resume paused recording";
+        t.description = "Resume writing samples to the previously paused recording file.";
+        t.schema = Schema().done();
+        t.fn = [](ToolCtx& c, const Json&) {
+            std::string err;
+            if (!c.host.recordResume(err)) throw ToolError(err);
+            Json o = Json::object();
+            o.setBool("resumed", true);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "batch_edit_memories"; t.title = "Batch edit or add memories";
+        t.description = "Batch update, add, or tag frequency channels in the memory bank.";
+        t.schema = Schema().add("channels", prop("string", "JSON formatted array or text specifying channel updates."), true).done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string channels = a.strOr("channels");
+            std::string err;
+            if (!c.host.batchEditMemories(channels, err)) throw ToolError(err);
+            Json o = Json::object();
+            o.setBool("success", true);
+            o.set("memories", hostJson(c.host.memoriesJson()));
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "create_freq_group"; t.title = "Create frequency group";
+        t.description = "Create a labeled group category for frequency presets (e.g. 'Aviation', 'Marine', 'Ham-VHF', 'Repeater').";
+        t.schema = Schema()
+                       .add("name", prop("string", "Unique name of the frequency group."), true)
+                       .add("description", prop("string", "Optional description of the group's purpose."))
+                       .done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string name = a.strOr("name");
+            std::string desc = a.strOr("description");
+            if (name.empty()) throw ToolError("group name is required");
+            std::string err;
+            if (!c.host.createFreqGroup(name, desc, err)) throw ToolError(err);
+            Json o = Json::object();
+            o.setBool("created", true);
+            o.setStr("group", name);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "load_freq_group"; t.title = "Load frequency group channels";
+        t.description = "Retrieve all saved frequency memory channels belonging to a specific group.";
+        t.schema = Schema().add("name", prop("string", "Name of the group to query."), true).done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string name = a.strOr("name");
+            if (name.empty()) throw ToolError("group name is required");
+            const std::string j = c.host.loadFreqGroup(name);
+            Json o = Json::object();
+            o.set("group_data", hostJson(j));
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_waterfall"; t.title = "Retrieve real-time waterfall data stream";
+        t.description = "Fetch rolling historical spectrum density lines for waterfall display and signal occupancy monitoring.";
+        t.schema = Schema()
+                       .add("lines", prop("integer", "Number of waterfall history lines (1-64, default 8)."))
+                       .add("bins", prop("integer", "FFT frequency bins per line (16-1024, default 128)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            int lines = (int)a.numOr("lines", 8);
+            int bins = (int)a.numOr("bins", 128);
+            const std::string j = c.host.waterfallJson(lines, bins);
+            Json o = Json::object();
+            o.set("waterfall", hostJson(j));
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "calibrate_iq"; t.title = "Perform IQ imbalance and DC offset calibration";
+        t.description = "Trigger automatic hardware and DSP IQ imbalance and DC offset calibration on the active receiver.";
+        t.schema = Schema().done();
+        t.fn = [](ToolCtx& c, const Json&) {
+            std::string res, err;
+            if (!c.host.calibrateIq(res, err)) throw ToolError(err);
+            Json o = Json::object();
+            o.set("calibration", hostJson(res));
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "run_self_test"; t.title = "Run SDR engine self-test diagnostics";
+        t.description = "Perform comprehensive diagnostic self-tests on the SDR DSP pipeline, buffers, sample clock, and attached radio hardware.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            const std::string j = c.host.selfTestJson();
+            Json o = Json::object();
+            o.set("diagnostics", hostJson(j));
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "scan_frequencies"; t.title = "Scan a list of discrete frequencies";
+        t.description = "Perform rapid sequential scanning across a list of frequencies (in Hz or comma-separated string) and measure signal levels.";
+        t.schema = Schema()
+                       .add("frequencies", prop("string", "Comma-separated list of frequency values in Hz (e.g. '144200000,144300000,145000000')."), true)
+                       .add("dwell_ms", prop("integer", "Dwell time per channel in milliseconds (default 50)."))
+                       .done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string freqs = a.strOr("frequencies");
+            int dwell = (int)a.numOr("dwell_ms", 50);
+            if (freqs.empty()) throw ToolError("frequencies parameter is required");
+            const std::string j = c.host.scanFrequenciesJson(freqs, dwell);
+            Json o = Json::object();
+            o.set("scan_results", hostJson(j));
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "schedule_scan"; t.title = "Schedule a recurring frequency scan";
+        t.description = "Register an automated recurring frequency scan job using a standard cron expression or target frequency group.";
+        t.schema = Schema()
+                       .add("cron", prop("string", "5-field cron expression or recurring interval."), true)
+                       .add("target", prop("string", "Frequency group name or band plan to scan."), true)
+                       .done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string cron = a.strOr("cron");
+            std::string target = a.strOr("target");
+            if (cron.empty() || target.empty()) throw ToolError("cron and target are required");
+            std::string err;
+            if (!c.host.scheduleScan(cron, target, err)) throw ToolError(err);
+            Json o = Json::object();
+            o.setBool("scheduled", true);
+            o.setStr("cron", cron);
+            o.setStr("target", target);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "set_signal_alert"; t.title = "Configure signal detection alert";
+        t.description = "Set an automated event alert triggered when RF energy on a specific frequency crosses a power threshold.";
+        t.schema = Schema()
+                       .add("frequency_hz", prop("number", "Target frequency in Hz."), true)
+                       .add("threshold_db", prop("number", "Signal detection threshold in dBFS (e.g. -60.0)."), true)
+                       .add("alert_type", prop("string", "Alert type: 'carrier_detected', 'squelch_open', or 'loss'."))
+                       .done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            double freq = a.numOr("frequency_hz", 0);
+            double thres = a.numOr("threshold_db", -60.0);
+            std::string type = a.strOr("alert_type", "carrier_detected");
+            if (freq <= 0) throw ToolError("valid frequency_hz is required");
+            std::string err;
+            if (!c.host.setSignalAlert(freq, thres, type, err)) throw ToolError(err);
+            Json o = Json::object();
+            o.setBool("alert_configured", true);
+            o.setNum("frequency_hz", freq);
+            o.setNum("threshold_db", thres);
+            o.setStr("type", type);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "set_storage_alert"; t.title = "Configure storage space alert";
+        t.description = "Set an alert threshold for remaining disk storage space dedicated to recordings.";
+        t.schema = Schema().add("min_free_gb", prop("number", "Minimum free disk space in Gigabytes."), true).done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            double minGb = a.numOr("min_free_gb", 5.0);
+            std::string err;
+            if (!c.host.setStorageAlert(minGb, err)) throw ToolError(err);
+            Json o = Json::object();
+            o.setBool("storage_ok", true);
+            o.setNum("threshold_gb", minGb);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "generate_report"; t.title = "Generate comprehensive reception and activity report";
+        t.description = "Generate a comprehensive summary report of SDR uptime, active demodulator statistics, band occupancy, and recording counts.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            const std::string j = c.host.generateReportJson();
+            Json o = Json::object();
+            o.set("report", hostJson(j));
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "extract_recording_segment"; t.title = "Extract snippet from recording file";
+        t.description = "Extract a specific time-slice segment from an existing IQ or audio recording file into a new file.";
+        t.schema = Schema()
+                       .add("source_file", prop("string", "Name of the source recording file."), true)
+                       .add("start_seconds", prop("number", "Start offset in seconds."), true)
+                       .add("duration_seconds", prop("number", "Duration of snippet in seconds."), true)
+                       .add("dest_file", prop("string", "Destination snippet file name (optional)."))
+                       .done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string src = a.strOr("source_file");
+            double start = a.numOr("start_seconds", 0.0);
+            double dur = a.numOr("duration_seconds", 10.0);
+            std::string dest = a.strOr("dest_file");
+            if (src.empty()) throw ToolError("source_file is required");
+            std::string err;
+            if (!c.host.extractRecordingSegment(src, start, dur, dest, err)) throw ToolError(err);
+            Json o = Json::object();
+            o.setBool("extracted", true);
+            o.setStr("source", src);
+            o.setStr("destination", dest.empty() ? ("segment_" + src) : dest);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
         t.name = "search_frequencies"; t.title = "Search the frequency database";
         t.description = "Search OnAir's built-in database of well-known frequencies (broadcast, aviation, marine, ham, satellites, beacons, utility ...). Query words match name, notes, mode, region and category; a number matches a frequency in MHz ('15', '162.4').";
         t.schema = Schema()
@@ -1102,8 +2331,7 @@ std::vector<Tool> makeTools() {
     {
         Tool t;
         t.name = "get_codec_status"; t.title = "Voice codec status";
-        t.description = "Which user-installed voice codecs are present (OnAir ships none; digital voice modes need the user to install a codec plug-in, see docs/CODECS.md). Shows per codec whether "
-                        "its plug-in file is installed, whether it is loaded (in use) and, when installed but not loaded, why (status, reason), and which modes need it. Does not load or run anything.";
+        t.description = "Which user-installed voice codecs are present (OnAir ships none; digital voice modes need the user to install a codec plug-in, see docs/CODECS.md). Shows installed / not installed per codec and which modes need it. Does not load or run anything.";
         t.schema = Schema().done();
         t.readOnly = true; t.idempotent = true;
         t.fn = [](ToolCtx&, const Json&) {
@@ -1124,14 +2352,6 @@ std::vector<Tool> makeTools() {
                 j.setStr("modes", cd.modes);
                 j.setBool("installed", !where.empty());
                 if (!where.empty()) j.setStr("found_in", where);
-                const bool loaded = codec::pluginLoaded(cd.id);
-                j.setBool("loaded", loaded);
-                if (!where.empty() && !loaded) {
-                    std::string status, reason;
-                    codecNotLoadedReason(cd.id, status, reason);
-                    j.setStr("status", status);
-                    j.setStr("reason", reason);
-                }
                 arr.push(j);
             }
             Json o = Json::object();
@@ -1142,6 +2362,726 @@ std::vector<Tool> makeTools() {
         add(t);
     }
     // ---- transmit: only when the user turned the separate TX switch on
+    {
+        Tool t;
+        t.name = "set_demod"; t.title = "Set the general demodulator";
+        t.description = "Choose the General receiver's demodulator by name: nfm, wfm, am, usb, lsb, cw, dsb, raw (the raw I/Q passthrough) or cwl. The same change the General panel's demodulator selector makes. Hosts without a general demodulator control (the headless server) refuse.";
+        t.schema = Schema()
+                       .add("demod", prop("string", "The demodulator: nfm, wfm, am, usb, lsb, cw, dsb, raw or cwl."), true)
+                       .done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            static const char* names[] = {"nfm", "wfm", "am", "usb", "lsb", "cw", "dsb", "raw", "cwl"};
+            std::string want = a.strOr("demod");
+            for (char& ch : want) if (ch >= 'A' && ch <= 'Z') ch = (char)(ch - 'A' + 'a');
+            int demod = -1;
+            for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++) if (want == names[i]) { demod = i; break; }
+            if (demod < 0) throw ToolError("set_demod: no such demodulator \"" + a.strOr("demod") + "\" (nfm, wfm, am, usb, lsb, cw, dsb, raw or cwl)");
+            if (demod >= (int)dect2::GenDemodCount) throw ToolError("set_demod: demodulator out of range");
+            std::string err;
+            if (!c.host.setDemod(demod, err)) throw ToolError("set_demod: " + err);
+            Json o = Json::object();
+            o.setStr("demod", names[demod]);
+            o.setNum("demod_index", (double)demod);
+            o.set("status", statusSummary(c));
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "list_tx_modes"; t.title = "List transmit modes";
+        t.description = "Every transmit mode the program knows: id, name, the standard's mode code, variant and sample rates. A listing only — it never starts a transmission, and it answers whether or not AI transmit control is enabled.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx&, const Json&) {
+            const std::vector<dect2::TxModeSpec>& modes = dect2::txModes();
+            Json arr = Json::array();
+            for (const dect2::TxModeSpec& m : modes) {
+                Json o = Json::object();
+                o.setStr("id", m.id);
+                o.setStr("name", m.name);
+                o.setNum("stdMode", (double)m.stdMode);
+                o.setNum("variant", (double)m.variant);
+                o.setNum("nominalRateHz", m.nominalRateHz);
+                o.setNum("minRateHz", m.minRateHz);
+                o.set("fixedRate", Json::boolean(m.fixedRate));
+                o.setStr("generator", m.generator);
+                arr.push(o);
+            }
+            Json o = Json::object();
+            o.setNum("count", (double)modes.size());
+            o.set("modes", arr);
+            return o;
+        };
+        add(t);
+    }
+    // =========================================================================
+    // Batch 4 MCP Tools (4.0.2) - 22 tools (Research, Operations & Data)
+    // =========================================================================
+    {
+        Tool t;
+        t.name = "get_channel_occupancy"; t.title = "Measure channel occupancy percentage";
+        t.description = "Compute spectrum activity and channel occupancy percentage across a frequency span or list of channels over a measurement window.";
+        t.schema = Schema()
+                       .add("start_mhz", prop("number", "Start frequency in MHz (e.g. 156.0)."))
+                       .add("end_mhz", prop("number", "End frequency in MHz (e.g. 163.0)."))
+                       .add("channels", prop("string", "Optional JSON array of center frequencies in MHz."))
+                       .add("window_seconds", prop("number", "Measurement window in seconds (default 60.0)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            double startHz = a.numOr("start_mhz", 156.0) * 1e6;
+            double endHz = a.numOr("end_mhz", 163.0) * 1e6;
+            std::string channels = a.strOr("channels");
+            double windowSec = a.numOr("window_seconds", 60.0);
+            return hostJson(c.host.channelOccupancyJson(startHz, endHz, channels, windowSec));
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_sonde"; t.title = "Current radiosonde telemetry";
+        t.description = "Retrieve telemetry of the radiosonde currently being tracked (RS41, RS92, DFM, M10, M20, iMet, LMS6, iMS-100, MRZ): position, altitude, temperature, humidity, pressure and signal strength.";
+        t.schema = Schema().add("type", prop("string", "Filter by radiosonde model (e.g. 'RS41', 'M10').")).done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string type = a.strOr("type");
+            return hostJson(c.host.sondeJson(type, true));
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_radiosonde"; t.title = "List decoded radiosondes";
+        t.description = "List every radiosonde decoded in this session, most recently heard first, with each one's latest telemetry.";
+        t.schema = Schema().add("type", prop("string", "Filter by radiosonde model (e.g. 'RS41', 'M10').")).done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string type = a.strOr("type");
+            return hostJson(c.host.sondeJson(type, false));
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "predict_sonde_landing"; t.title = "Predict radiosonde landing coordinates";
+        t.description = "Calculate estimated landing point, descent trajectory, and touchdown timestamp using atmospheric wind models.";
+        t.schema = Schema().add("sonde_id", prop("string", "Sonde serial ID. Omit to predict for currently tracked sonde.")).done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string sondeId = a.strOr("sonde_id");
+            return hostJson(c.host.predictSondeLandingJson(sondeId));
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_dmr_calls"; t.title = "Get DMR call logs";
+        t.description = "Retrieve detailed DMR call history from session database including talkgroup, slot, times, call duration, and RF metrics.";
+        t.schema = Schema()
+                       .add("since_minutes", prop("number", "Return calls recorded in the last N minutes (default 60)."))
+                       .add("talkgroup", prop("number", "Filter by destination Talkgroup (TG)."))
+                       .add("slot", prop("number", "Filter by timeslot (1 or 2)."))
+                       .add("src_id", prop("number", "Filter by source Radio ID."))
+                       .add("limit", prop("number", "Maximum number of call records to return (default 50)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            double sinceMin = a.numOr("since_minutes", 60.0);
+            int tg = (int)a.numOr("talkgroup", 0);
+            int slot = (int)a.numOr("slot", 0);
+            int srcId = (int)a.numOr("src_id", 0);
+            int limit = (int)a.numOr("limit", 50);
+            return hostJson(c.host.dmrCallsJson(sinceMin, tg, slot, srcId, limit));
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_rds"; t.title = "Get FM RDS broadcast metadata";
+        t.description = "Read current Radio Data System (RDS/RBDS) decodes from the FM broadcast receiver, including PS, RadioText, PI, and PTY.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            return hostJson(c.host.rdsJson());
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_fm_stations"; t.title = "Scan and list received FM broadcast stations";
+        t.description = "Scan the FM broadcast band and list active carrier frequencies, signal strengths, and decoded station names.";
+        t.schema = Schema()
+                       .add("start_mhz", prop("number", "Start frequency in MHz (default 87.5)."))
+                       .add("end_mhz", prop("number", "End frequency in MHz (default 108.0)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            double startHz = a.numOr("start_mhz", 87.5) * 1e6;
+            double endHz = a.numOr("end_mhz", 108.0) * 1e6;
+            return hostJson(c.host.fmStationsJson(startHz, endHz));
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "set_network_discovery"; t.title = "Toggle network SDR radio auto-discovery";
+        t.description = "Enable or disable mDNS and UDP network discovery for remote radios (USRP, SoapyRemote, PlutoSDR). Setting is persisted to preferences.";
+        t.schema = Schema().add("enabled", prop("boolean", "True to enable network radio search, false to disable."), true).done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            bool enabled = a.boolOr("enabled", true);
+            std::string err;
+            if (!c.host.setNetworkDiscovery(enabled, err)) throw ToolError(err);
+            Json o = Json::object();
+            o.setBool("network_discovery", enabled);
+            o.setBool("persisted", true);
+            o.setStr("message", enabled ? "Network discovery enabled. Remote network radios will be probed." : "Network discovery disabled.");
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "restart_receiver"; t.title = "Cleanly restart active receiver session";
+        t.description = "Stop and restart the active receiver stream on the current radio, maintaining frequency, mode, and gain settings without restarting the application.";
+        t.schema = Schema().add("radio_index", prop("number", "Optional radio index to restart.")).done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            int radioIndex = (int)a.numOr("radio_index", -1);
+            std::string res, err;
+            if (!c.host.restartReceiver(radioIndex, res, err)) throw ToolError(err);
+            return hostJson(res);
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "restart_app"; t.title = "Restart the OnAir application instance";
+        t.description = "Gracefully restart the OnAir process and recover state (radio, frequency, mode). Client should reconnect to verify.";
+        t.schema = Schema().done();
+        t.fn = [](ToolCtx& c, const Json&) {
+            std::string err;
+            if (!c.host.restartApp(err)) throw ToolError(err);
+            Json o = Json::object();
+            o.setBool("restarting", true);
+            o.setStr("message", "OnAir application is saving state and restarting. Please reconnect to verify.");
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "save_preset"; t.title = "Save current receiver state as a named preset";
+        t.description = "Store current radio device, frequency, demodulation mode, gains, PPM correction, bandwidth, and squelch as a named preset.";
+        t.schema = Schema()
+                       .add("name", prop("string", "Unique name for the preset."), true)
+                       .add("notes", prop("string", "Optional descriptive notes for this preset."))
+                       .done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string name = a.strOr("name");
+            std::string notes = a.strOr("notes");
+            std::string presetId, err;
+            if (!c.host.savePreset(name, notes, presetId, err)) throw ToolError(err);
+            Json o = Json::object();
+            o.setStr("preset_id", presetId);
+            o.setStr("name", name);
+            o.setBool("saved", true);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "load_preset"; t.title = "Apply a stored preset to the receiver";
+        t.description = "Load and tune the receiver to the configuration saved in a preset by name or ID.";
+        t.schema = Schema().add("name", prop("string", "Preset name or ID to load."), true).done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string name = a.strOr("name");
+            std::string res, err;
+            if (!c.host.loadPreset(name, res, err)) throw ToolError(err);
+            return hostJson(res);
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "list_alerts"; t.title = "List active RF, storage, and call alerts";
+        t.description = "Retrieve all currently active background alert rules across signal thresholds, disk storage limits, and talkgroup calls.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            return hostJson(c.host.listAlertsJson());
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "delete_alert"; t.title = "Delete an active alert rule";
+        t.description = "Remove an alert rule by its alert ID.";
+        t.schema = Schema().add("alert_id", prop("string", "Alert ID to delete."), true).done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string alertId = a.strOr("alert_id");
+            std::string err;
+            if (!c.host.deleteAlert(alertId, err)) throw ToolError(err);
+            Json o = Json::object();
+            o.setStr("alert_id", alertId);
+            o.setBool("deleted", true);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "set_call_alert"; t.title = "Set alert trigger for digital voice call activity";
+        t.description = "Configure an event notification triggered when a specific Talkgroup or Radio ID begins voice transmission or joins the channel.";
+        t.schema = Schema()
+                       .add("talkgroup", prop("number", "Target Talkgroup (TG)."))
+                       .add("src_id", prop("number", "Target Radio source ID."))
+                       .add("slot", prop("number", "Optional timeslot (1 or 2)."))
+                       .add("condition", prop("string", "Trigger condition: 'voice' (default, any call to the talkgroup), 'emergency', 'encrypted' or 'private'. 'new_id' is not supported: call events carry no source id."))
+                       .done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            int tg = (int)a.numOr("talkgroup", 0);
+            int src = (int)a.numOr("src_id", 0);
+            int slot = (int)a.numOr("slot", 0);
+            std::string cond = a.strOr("condition", "voice");
+            if (cond == "voice") cond = "any";
+            else if (cond == "new_id") throw ToolError("a new-id alert cannot be implemented: call events carry no source id in this build (ids are privacy tags)");
+            std::string alertId, err;
+            if (!c.host.setCallAlert(tg, src, slot, cond, alertId, err)) throw ToolError(err);
+            Json o = Json::object();
+            o.setStr("alert_id", alertId);
+            o.setBool("active", true);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "add_schedule"; t.title = "Schedule a recording or band scan job";
+        t.description = "Add a scheduled task to run periodic band scans or timed RF recordings at specified times or cron expressions.";
+        t.schema = Schema()
+                       .add("job_type", prop("string", "Job type: 'recording' or 'scan'."), true)
+                       .add("frequencies", prop("string", "JSON array of target frequencies in MHz."))
+                       .add("time", prop("string", "5-field cron expression or ISO-8601 execution time."), true)
+                       .add("duration_seconds", prop("number", "Duration in seconds (default 300)."))
+                       .done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string jobType = a.strOr("job_type");
+            std::string freqs = a.strOr("frequencies");
+            std::string timeExpr = a.strOr("time");
+            double durSec = a.numOr("duration_seconds", 300.0);
+            std::string jobId, err;
+            if (!c.host.addSchedule(jobType, freqs, timeExpr, durSec, jobId, err)) throw ToolError(err);
+            Json o = Json::object();
+            o.setStr("job_id", jobId);
+            o.setStr("job_type", jobType);
+            o.setNum("duration_seconds", durSec);
+            o.setStr("status", "scheduled");
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_audio_clip"; t.title = "Retrieve decoded speech audio clip";
+        t.description = "Export decoded voice transmission audio segment for a call session as WAV format (base64 or file path). Maximum payload limit enforced.";
+        t.schema = Schema()
+                       .add("session_id", prop("string", "Session or call ID. Omit to fetch latest call audio."))
+                       .add("duration_seconds", prop("number", "Clip duration in seconds (default 10.0, max 60.0)."))
+                       .add("format", prop("string", "Audio format: 'wav' (default)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string sessId = a.strOr("session_id");
+            bool recent = sessId.empty();
+            double dur = a.numOr("duration_seconds", 10.0);
+            if (dur > 60.0) dur = 60.0;
+            std::string clipJson, err;
+            if (!c.host.getAudioClip(sessId, recent, dur, clipJson, err)) throw ToolError(err);
+            return hostJson(clipJson);
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_session"; t.title = "Get full call session telemetry and parameters";
+        t.description = "Fetch detailed communication session record including protocol bursts, timing, frequency, and radio identifiers.";
+        t.schema = Schema().add("session_id", prop("string", "Target session or call ID."), true).done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string sessId = a.strOr("session_id");
+            return hostJson(c.host.getSessionJson(sessId));
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "export_session"; t.title = "Export call session log to JSON or CSV";
+        t.description = "Export call records and bursts of a specific session to a formatted text file or string payload.";
+        t.schema = Schema()
+                       .add("session_id", prop("string", "Session ID to export."), true)
+                       .add("format", prop("string", "Export format: 'json' (default) or 'csv'."))
+                       .done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string sessId = a.strOr("session_id");
+            std::string fmt = a.strOr("format", "json");
+            std::string text, path, err;
+            if (!c.host.exportSession(sessId, fmt, text, path, err)) throw ToolError(err);
+            Json o = Json::object();
+            o.setStr("session_id", sessId);
+            o.setStr("format", fmt);
+            o.setStr("export_path", path);
+            o.setBool("exported", true);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "list_carriers"; t.title = "List active multi-carrier decoder channels";
+        t.description = "Enumerate all concurrently active digital voice or telemetry carriers being demodulated within the radio passband.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            return hostJson(c.host.listCarriersJson());
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "add_carrier"; t.title = "Add concurrent carrier to multi-carrier decoder";
+        t.description = "Spawn an additional sub-carrier demodulator within the current SDR capture bandwidth. Errors if target frequency falls outside passband.";
+        t.schema = Schema()
+                       .add("frequency_mhz", prop("number", "Target carrier frequency in MHz."), true)
+                       .add("mode", prop("string", "Demodulation mode ID."), true)
+                       .done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            double freqHz = a.numOr("frequency_mhz", 0.0) * 1e6;
+            if (freqHz <= 0) throw ToolError("valid frequency_mhz is required");
+            std::string mode = a.strOr("mode");
+            std::string carrierId, err;
+            if (!c.host.addCarrier(freqHz, mode, carrierId, err)) throw ToolError(err);
+            Json o = Json::object();
+            o.setStr("carrier_id", carrierId);
+            o.setNum("frequency_mhz", freqHz / 1e6);
+            o.setStr("mode", mode);
+            o.setBool("added", true);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_propagation"; t.title = "Compute RF path loss and SNR propagation model";
+        t.description = "Calculate expected path loss, received field strength, and SNR between transmitter and receiver coordinates using ITU-R propagation formulas.";
+        t.schema = Schema()
+                       .add("frequency_mhz", prop("number", "RF frequency in MHz."), true)
+                       .add("tx_lat", prop("number", "Transmitter latitude in degrees."), true)
+                       .add("tx_lon", prop("number", "Transmitter longitude in degrees."), true)
+                       .add("rx_lat", prop("number", "Receiver latitude in degrees."), true)
+                       .add("rx_lon", prop("number", "Receiver longitude in degrees."), true)
+                       .add("utc_hour", prop("number", "Hour of day in UTC (0-23, default 12)."))
+                       .add("tx_power_watts", prop("number", "Transmitter RF power in Watts (default 25.0)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            double fMhz = a.numOr("frequency_mhz", 156.8);
+            double txLat = a.numOr("tx_lat", 22.998);
+            double txLon = a.numOr("tx_lon", 120.215);
+            double rxLat = a.numOr("rx_lat", 23.500);
+            double rxLon = a.numOr("rx_lon", 120.500);
+            int hour = (int)a.numOr("utc_hour", 12);
+            double powerW = a.numOr("tx_power_watts", 25.0);
+            return hostJson(c.host.propagationJson(fMhz * 1e6, txLat, txLon, rxLat, rxLon, hour, powerW));
+        };
+        add(t);
+    }
+
+    // Batch 5 MCP Tools (on 4.1.0) - 8 tools (DMR packet analysis, VDES messages, receiver)
+    {
+        Tool t;
+        t.name = "parse_dmr_burst"; t.title = "Parse a raw DMR burst";
+        t.description = "Decode one raw 264-bit DMR burst (the 66 hex characters get_dmr_bursts returns): sync pattern, slot (direct mode), colour code, data type, link control (source/destination IDs and the privacy flag) for voice headers and terminators, CSBK and data-header fields, and the three 72-bit AMBE frames of a voice burst.";
+        t.schema = Schema()
+                       .add("hex", prop("string", "The burst as 66 hex characters."), true)
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx&, const Json& a) {
+            return parseDmrBurst(a.strOr("hex"));
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_dmr_privacy"; t.title = "DMR privacy statistics";
+        t.description = "Privacy-indicator statistics over the DMR call log: how many recent calls carry the privacy flag, and the most recent calls with their flag.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            return hostJson(c.host.dmrPrivacyJson());
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "export_dmr_bursts"; t.title = "Export the DMR burst buffer to a file";
+        t.description = "Write the raw burst buffer (the last 32 bursts) to a JSON or CSV file under the recordings folder and return its path, so bursts can be analysed offline without repeated polling.";
+        t.schema = Schema()
+                       .add("max_bursts", prop("number", "How many of the most recent bursts to export (default 32, the whole buffer)."))
+                       .add("format", prop("string", "Export format: 'json' (default) or 'csv'."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            int maxB = (int)a.numOr("max_bursts", 32);
+            std::string fmt = a.strOr("format", "json");
+            std::string text, path, err;
+            if (!c.host.exportDmrBursts(maxB, fmt, text, path, err)) throw ToolError(err);
+            Json o = Json::object();
+            o.setStr("path", path);
+            o.setStr("format", fmt);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_dmr_call_detail"; t.title = "Full detail of one DMR call";
+        t.description = "Everything recorded about one call of the DMR call log: IDs, slot, colour code, privacy, duration, voice frames, FEC errors and the RF snapshot (SNR, CNR, CFO, level, BER). The id is a start_sec value from get_dmr_calls, or #<index> into the log.";
+        t.schema = Schema()
+                       .add("id", prop("string", "Call identifier: a start_sec value, or #<index> (0 = oldest)."), true)
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            return hostJson(c.host.dmrCallDetailJson(a.strOr("id")));
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_vdes_messages"; t.title = "Decoded VDES/AIS messages";
+        t.description = "The decoded messages themselves (get_vdes only returns status): recent AIS/VDES message records with type, MMSI, channel and timestamp, plus the interpreted application messages (ASM content) with their fields.";
+        t.schema = Schema()
+                       .add("limit", prop("number", "Maximum messages of each kind to return (default 50, at most 200)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            return hostJson(c.host.vdesMessagesJson((int)a.numOr("limit", 50)));
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_asm_channels"; t.title = "ASM channel occupancy and messages";
+        t.description = "Occupancy of the two VDES ASM frequencies (ASM1 161.950 MHz, ASM2 162.000 MHz) measured from the spectrum history, plus the decoded ASM application messages the receiver has stored.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            return hostJson(c.host.asmChannelsJson());
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_frequency_correction"; t.title = "Frequency correction per frequency";
+        t.description = "Measured carrier offset (CFO) and the local-oscillator error in PPM at the frequencies the receiver has actually measured (the active mode's current value and recent DMR call / AIS snapshots) — one global PPM does not fit every frequency.";
+        t.schema = Schema()
+                       .add("frequency_mhz", prop("number", "Only return entries within 1 MHz of this frequency (default: all measured frequencies)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            double f = a.numOr("frequency_mhz", 0);
+            return hostJson(c.host.frequencyCorrectionJson(f > 0 ? f * 1e6 : 0));
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_scan_results"; t.title = "Results of the most recent frequency scan";
+        t.description = "What the most recent scan_frequencies run in this app session measured (frequencies with signal strength), and when it ran.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            return hostJson(c.host.scanResultsJson());
+        };
+        add(t);
+    }
+
+    // Batch 6 MCP Tools (on 4.1.0) - 6 tools (DMR statistics & signal tracking)
+    {
+        Tool t;
+        t.name = "get_dmr_burst_stats"; t.title = "DMR burst-type statistics";
+        t.description = "What the DMR channel is carrying: burst-type counts over a window (from the raw burst buffer) with percentages, plus the session's cumulative sync-pattern and data-type counters.";
+        t.schema = Schema()
+                       .add("window_seconds", prop("number", "Window for the buffered burst counts (default 300)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            return hostJson(c.host.dmrBurstStatsJson(a.numOr("window_seconds", 300)));
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_dmr_tg_stats"; t.title = "Per-talkgroup DMR statistics";
+        t.description = "Per-talkgroup statistics from the call log: call count, total voice time, first/last seen, and the most active talkgroup.";
+        t.schema = Schema()
+                       .add("window_seconds", prop("number", "Only count calls ending within this window (default 3600)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            return hostJson(c.host.dmrTgStatsJson(a.numOr("window_seconds", 3600)));
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_signal_history"; t.title = "Signal level and SNR history";
+        t.description = "Time series of signal level (from the spectrum history at the tuned frequency) and SNR points (the decoders' per-message/per-call snapshots), for tracking fading, ducting and interference.";
+        t.schema = Schema()
+                       .add("window_seconds", prop("number", "Window to cover (default 600)."))
+                       .add("max_points", prop("number", "Maximum points per series (default 200)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            return hostJson(c.host.signalHistoryJson(a.numOr("window_seconds", 600), (int)a.numOr("max_points", 200)));
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_cfo_history"; t.title = "Carrier offset history and drift";
+        t.description = "Time series of measured carrier frequency offset (CFO) from the decoders' per-message (AIS) or per-call (DMR) snapshots, with the mean and the drift rate — for deciding whether the PPM correction needs updating.";
+        t.schema = Schema()
+                       .add("window_seconds", prop("number", "Window to cover (default 600)."))
+                       .add("max_points", prop("number", "Maximum points (default 200)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            return hostJson(c.host.cfoHistoryJson(a.numOr("window_seconds", 600), (int)a.numOr("max_points", 200)));
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "export_dmr_log"; t.title = "Export the DMR call/message log to a file";
+        t.description = "Write the DMR call log and data messages to a JSON or CSV file under the recordings folder and return its path, for offline analysis.";
+        t.schema = Schema()
+                       .add("format", prop("string", "Export format: 'json' (default) or 'csv' (calls only)."))
+                       .add("window_seconds", prop("number", "Only export entries ending within this window (default: everything in the log)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string fmt = a.strOr("format", "json");
+            std::string text, path, err;
+            if (!c.host.exportDmrLog(fmt, a.numOr("window_seconds", 0), text, path, err)) throw ToolError(err);
+            Json o = Json::object();
+            o.setStr("path", path);
+            o.setStr("format", fmt);
+            o.set("counts", hostJson(text));
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_dmr_slot_activity"; t.title = "DMR per-slot activity timeline";
+        t.description = "For each DMR timeslot, the active intervals (start, end, talkgroup, source) from the call log and the total busy time.";
+        t.schema = Schema()
+                       .add("window_seconds", prop("number", "Only include intervals ending within this window (default 3600)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            return hostJson(c.host.dmrSlotActivityJson(a.numOr("window_seconds", 3600)));
+        };
+        add(t);
+    }
+
+    // Batch 7 MCP Tools (on 4.1.0) - 6 tools (satellite & automation)
+    {
+        Tool t;
+        t.name = "get_satellite_pass"; t.title = "Next satellite passes";
+        t.description = "Next passes over the receiver's location from the cached TLE elements (the Passes panel's SGP4 predictor): rise/set times, max elevation, azimuths and duration. Without a name, the weather satellites (NOAA, METEOR) are listed.";
+        t.schema = Schema()
+                       .add("satellite", prop("string", "Satellite name to match, e.g. 'NOAA 19' or 'METEOR-M2' (default: all weather satellites)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            return hostJson(c.host.satellitePassJson(a.strOr("satellite")));
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "set_auto_record"; t.title = "Set automatic recording on calls or signals";
+        t.description = "Create an auto-record automation rule: start audio recording when a DMR call starts (trigger 'call', optionally for one talkgroup) or when the sweep scanner finds a new signal (trigger 'signal'). Disabling is done in the app (View > Automations).";
+        t.schema = Schema()
+                       .add("enabled", prop("boolean", "True to create the rule."), true)
+                       .add("trigger", prop("string", "'call' or 'signal'."), true)
+                       .add("talkgroup", prop("number", "Only record calls to this talkgroup (trigger 'call' only)."))
+                       .done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string res, err;
+            if (!c.host.setAutoRecord(a.boolOr("enabled", false), a.strOr("trigger"), (int)a.numOr("talkgroup", 0), res, err)) throw ToolError(err);
+            return hostJson(res);
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_system_status"; t.title = "System and receiver health";
+        t.description = "Host health: CPU load, memory used/free, disk free, app uptime, and the receiver's backlog and dropped samples. (CPU temperature is not exposed by macOS through a public API.)";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            return hostJson(c.host.systemStatusJson());
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_receiver_uptime"; t.title = "Receiver and app uptime";
+        t.description = "How long this app process (and its receiver) has been running. Past restarts are not recorded by the app, so no restart history is invented.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            return hostJson(c.host.receiverUptimeJson());
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "set_receiver_schedule"; t.title = "Schedule receiver start/stop";
+        t.description = "Add a scheduled receiver start or stop entry (optionally with a frequency and mode). The running app's Scheduler holds these entries.";
+        t.schema = Schema()
+                       .add("action", prop("string", "'start' or 'stop'."), true)
+                       .add("time", prop("string", "Local time of day, HH:MM."), true)
+                       .add("days", prop("string", "Days of week, e.g. 'Mon-Fri' (default: every day)."))
+                       .add("frequency_mhz", prop("number", "Frequency to tune on a start entry."))
+                       .add("mode", prop("string", "Mode for a start entry."))
+                       .done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string res, err;
+            double f = a.numOr("frequency_mhz", 0);
+            if (!c.host.setReceiverSchedule(a.strOr("action"), a.strOr("time"), a.strOr("days"), f > 0 ? f * 1e6 : 0, a.strOr("mode"), res, err)) throw ToolError(err);
+            return hostJson(res);
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_noise_floor"; t.title = "Measured noise floor";
+        t.description = "The measured noise floor in dBFS at a frequency (default: the current one) and the method used: the receiver's tracked floor, or the median of the spectrum bins around the frequency.";
+        t.schema = Schema()
+                       .add("frequency_mhz", prop("number", "Frequency to measure (default: the current frequency)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            double f = a.numOr("frequency_mhz", 0);
+            return hostJson(c.host.noiseFloorJson(f > 0 ? f * 1e6 : 0));
+        };
+        add(t);
+    }
+
     {
         Tool t;
         t.name = "tx_status"; t.title = "Transmitter status";
@@ -1218,7 +3158,7 @@ std::vector<Tool> makeTools() {
     {
         Tool t;
         t.name = "tx_stop"; t.title = "Stop transmitting";
-        t.description = "Stop any transmission.";
+        t.description = "Stop any transmission and return the transmitter to idle.";
         t.schema = Schema().done();
         t.idempotent = true; t.needsTx = true;
         t.fn = [](ToolCtx& c, const Json&) {
@@ -1228,6 +3168,299 @@ std::vector<Tool> makeTools() {
         };
         add(t);
     }
+    // Batch 8 MCP Tools (on 4.1.0) - 9 tools (DMR packet capture and dissection)
+    {
+        Tool t;
+        t.name = "get_dmr_bursts_delta"; t.title = "DMR bursts since a cursor";
+        t.description = "Incremental feed of raw DMR bursts: pass the next_cursor of the previous answer (or omit it for everything in the ring) and get only the bursts that arrived since, oldest first, plus the new cursor. The ring holds only the last 32 bursts, so a slow poller can miss bursts; cursor_expired says when that happened. For long captures use capture_dmr_session. DMR mode only.";
+        t.schema = Schema()
+                       .add("cursor", prop("string", "Cursor from a previous answer ('<sec>:<n>'); omit for all bursts currently in the ring."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            double sec = -1;
+            int n = 0;
+            const std::string cur = a.strOr("cursor");
+            if (!cur.empty()) {
+                const size_t colon = cur.find(':');
+                if (colon == std::string::npos) throw ToolError("cursor must look like '<sec>:<n>' (copy next_cursor from the previous answer)");
+                try {
+                    sec = std::stod(cur.substr(0, colon));
+                    n = std::stoi(cur.substr(colon + 1));
+                } catch (...) { throw ToolError("cursor must look like '<sec>:<n>' (copy next_cursor from the previous answer)"); }
+            }
+            return hostJson(c.host.dmrBurstsDeltaJson(sec, n));
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "export_dmr_bursts_full"; t.title = "Export DMR bursts with their decodes";
+        t.description = "Export the raw DMR burst ring to a file in the app's recordings/exports folder, each burst enriched with its decode (sync, colour code, data type, link control / CSBK / PI header fields) and, when the burst falls inside a logged call, that call's identity and its end-of-call RF snapshot. Per-burst RF measurements are not recorded, so the snapshot is the containing call's. JSON or CSV (CSV carries the raw record only). DMR mode only.";
+        t.schema = Schema()
+                       .add("max_bursts", prop("integer", "How many of the newest bursts to export (default all in the ring, at most 32)."))
+                       .add("format", prop("string", "Export format: 'json' (default) or 'csv'."))
+                       .done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            int maxB = (int)a.numOr("max_bursts", 0);
+            std::string fmt = a.strOr("format", "json");
+            std::string text, path, err;
+            if (!c.host.exportDmrBurstsFull(maxB, fmt, text, path, err)) throw ToolError(err);
+            Json o = Json::object();
+            o.setStr("format", fmt);
+            o.setStr("export_path", path);
+            o.setBool("exported", true);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "analyze_dmr_privacy"; t.title = "Analyse DMR privacy in depth";
+        t.description = "Per-call and per-header privacy analysis (DMR mode only): every privacy-flagged call in the log (slot, colour code, IDs), and every PI header burst in the ring decoded to its algorithm ID, key ID and 32-bit message indicator, with message-indicator reuse flagged (the same algorithm/key/MI twice means the RC4 keystream repeats). Deeper than get_dmr_privacy's aggregate counts. Coverage is the call log (100 calls) and the burst ring (32 bursts). Identifies encryption and its parameters; does not decrypt.";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            return hostJson(c.host.dmrPrivacyAnalysisJson());
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "decode_dmr_superframe"; t.title = "Decode a DMR voice superframe";
+        t.description = "Dissect a DMR voice superframe from its raw bursts: give the bursts' 66-character hex strings (from get_dmr_bursts, a capture, or an export) separated by spaces or newlines, or as a JSON array. Each burst is decoded like parse_dmr_burst, the embedded link control is reassembled from the EMB fragments (LCSS order 1, 3, 3, 2), and a PI header among the bursts yields its algorithm ID, key ID and message indicator. Pure function of the hex; works in any mode.";
+        t.schema = Schema()
+                       .add("hexes", prop("string", "The bursts' hex strings, separated by whitespace or commas, or a JSON array of strings."), true)
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx&, const Json& a) {
+            const std::string in = a.strOr("hexes");
+            std::vector<std::string> hexes;
+            std::string run;
+            auto flush = [&] {
+                if (run.size() == 66) hexes.push_back(run);
+                run.clear();
+            };
+            for (char ch : in) {
+                if ((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) run += ch;
+                else flush();
+            }
+            flush();
+            if (hexes.empty()) throw ToolError("no 66-character burst hex found in 'hexes'");
+            if (hexes.size() > 12) throw ToolError("a superframe is six bursts (at most 12 accepted, e.g. with its LC and PI headers)");
+            return decodeDmrSuperframe(hexes);
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "capture_dmr_session"; t.title = "Capture DMR bursts over time";
+        t.description = "Long DMR burst captures beyond the 32-burst ring. action=start begins a session (harvested from the ring on every app tick) with optional filters; action=status reports it; action=stop ends it; action=export writes the captured bursts (sec/type/hex) to recordings/exports as JSON or CSV. Filters are decided per burst: colour_code and privacy_only from the burst itself; slot matches only direct-mode bursts (their sync names the slot) because a repeater burst's slot is not in the retained record -- and neither is any identity, so talkgroup/source filters cannot be applied per burst. Caps: 3600 s, 20000 bursts.";
+        t.schema = Schema()
+                       .add("action", prop("string", "What to do: 'start', 'status', 'stop' or 'export'."), true)
+                       .add("max_seconds", prop("number", "Start: stop after this many seconds (default 600, at most 3600)."))
+                       .add("max_bursts", prop("integer", "Start: stop after this many bursts (default 5000, at most 20000)."))
+                       .add("colour_code", prop("integer", "Start: keep only bursts of this colour code (-1 or omit for any)."))
+                       .add("slot", prop("integer", "Start: keep only direct-mode bursts of this slot (1 or 2); omit for any."))
+                       .add("privacy_only", prop("boolean", "Start: keep only bursts that carry privacy (embedded privacy indicator, a PI header, or a privacy-flagged link control)."))
+                       .add("burst_class", prop("string", "Start: keep only bursts whose type contains this text (e.g. 'Voice', 'CSBK')."))
+                       .add("format", prop("string", "Export: 'json' (default) or 'csv'."))
+                       .done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            const std::string action = a.strOr("action");
+            std::string res, err;
+            if (action == "start") {
+                if (!c.host.startDmrCapture(a.numOr("max_seconds", 600), (int)a.numOr("max_bursts", 5000), (int)a.numOr("colour_code", -1),
+                                            (int)a.numOr("slot", 0), a.boolOr("privacy_only", false), a.strOr("burst_class"), res, err))
+                    throw ToolError(err);
+                return hostJson(res);
+            }
+            if (action == "stop") {
+                if (!c.host.stopDmrCapture(res, err)) throw ToolError(err);
+                return hostJson(res);
+            }
+            if (action == "status") return hostJson(c.host.dmrCaptureStatusJson());
+            if (action == "export") {
+                std::string text, path;
+                if (!c.host.exportDmrCapture(a.strOr("format", "json"), text, path, err)) throw ToolError(err);
+                Json o = Json::object();
+                o.setStr("export_path", path);
+                o.setBool("exported", true);
+                return o;
+            }
+            throw ToolError("action must be 'start', 'status', 'stop' or 'export'");
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_dmr_embedded_lc"; t.title = "Reassembled embedded DMR link control";
+        t.description = "The embedded link controls reassembled from the voice bursts in the ring (DMR mode only): each completed four-fragment assembly decoded to its full link control (FLCO, source/destination IDs, privacy flag, FEC corrections), plus the newest talker alias the receiver itself assembled. Assemblies that fail their checksum are counted, not shown. For one call's bursts supplied directly, decode_dmr_superframe is exact; the ring mixes slots, so treat these as candidates (see the note in the answer).";
+        t.schema = Schema().done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json&) {
+            return hostJson(c.host.dmrEmbeddedLcJson());
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_dmr_burst_detail"; t.title = "Full decode detail of one DMR burst";
+        t.description = "Everything measurable about one burst of the ring (DMR mode only): its parse_dmr_burst decode plus the per-burst error evidence the aggregate tools hide -- sync bit errors, slot-type Golay errors corrected, EMB errors corrected, and for data bursts the BPTC(196,96) corrected-bit count or failure -- alongside the channel's cumulative FEC counters for scale. Address the burst by its sec value from get_dmr_bursts, or '#<n>' for the n-th oldest in the ring.";
+        t.schema = Schema()
+                       .add("burst", prop("string", "The burst's sec value (e.g. '1234.56') or '#<n>' (0 = oldest in the ring)."), true)
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            using namespace dect2::dmr;
+            const Json tel = modeFields(c, "DMR", {"cc", "callLog"});
+            if (!tel.has("recentBursts")) throw ToolError("this build keeps no raw-burst buffer");
+            const Json* bursts = tel.get("recentBursts");
+            if (!bursts || !bursts->isArr() || bursts->arr.empty()) throw ToolError("the burst ring is empty");
+            const std::string want = a.strOr("burst");
+            const Json* hit = nullptr;
+            if (!want.empty() && want[0] == '#') {
+                int idx = -1;
+                try { idx = std::stoi(want.substr(1)); } catch (...) { throw ToolError("burst index must look like '#3'"); }
+                if (idx < 0 || idx >= (int)bursts->arr.size()) throw ToolError("burst index out of range for the ring");
+                hit = &bursts->arr[(size_t)idx];
+            } else {
+                double v = 0;
+                try { v = std::stod(want); } catch (...) { throw ToolError("burst must be a sec value or '#<n>'"); }
+                double best = 1e18;
+                for (const Json& b : bursts->arr) {
+                    const double d = std::fabs(b.numOr("sec", 0) - v);
+                    if (d < best) { best = d; hit = &b; }
+                }
+                if (!hit || best > 0.05) throw ToolError("no burst in the ring at that second (it may have been overwritten)");
+            }
+            const std::string hex = hit->strOr("hex");
+            Json o = parseDmrBurst(hex);
+            o.setNum("sec", hit->numOr("sec", 0));
+            o.setStr("type", hit->strOr("type"));
+            // per-burst error evidence, recomputed from the raw bits
+            Bits bits(264);
+            bool okHex = hex.size() == 66;
+            if (okHex) {
+                for (int i = 0; i < 264; i++) {
+                    const char ch = hex[(size_t)i / 4];
+                    int n = -1;
+                    if (ch >= '0' && ch <= '9') n = ch - '0';
+                    else if (ch >= 'a' && ch <= 'f') n = ch - 'a' + 10;
+                    else if (ch >= 'A' && ch <= 'F') n = ch - 'A' + 10;
+                    if (n < 0) { okHex = false; break; }
+                    bits[(size_t)i] = (uint8_t)((n >> (3 - (i % 4))) & 1);
+                }
+            }
+            if (okHex) {
+                Json fec = Json::object();
+                const SlotTypeInfo st = burstSlotType(bits);
+                if (st.ok) fec.setNum("slot_type_errors_corrected", st.errors);
+                const EmbInfo emb = burstEmb(bits);
+                if (emb.ok) fec.setNum("emb_errors_corrected", emb.errors);
+                if (st.ok && st.dt != kDtVoiceLcHeader && st.dt != kDtTerminatorLc) {
+                    Bits payload;
+                    burstDataPayload(bits, payload);
+                    if ((int)payload.size() == 196) {
+                        Bits info96;
+                        const int cor = bptc196Decode(payload, info96);
+                        fec.setNum("bptc_bits_corrected", cor);
+                        fec.setBool("bptc_decode_ok", cor >= 0);
+                    }
+                }
+                o.set("fec", fec);
+            }
+            Json ch = Json::object();
+            ch.setNum("bptc_ok", tel.numOr("bptcOk", 0));
+            ch.setNum("bptc_fixed", tel.numOr("bptcFixed", 0));
+            ch.setNum("bptc_fail", tel.numOr("bptcFail", 0));
+            ch.setNum("golay_fixed", tel.numOr("golayFixed", 0));
+            ch.setNum("golay_fail", tel.numOr("golayFail", 0));
+            ch.setNum("rs_ok", tel.numOr("rsOk", 0));
+            ch.setNum("rs_fixed", tel.numOr("rsFixed", 0));
+            ch.setNum("rs_fail", tel.numOr("rsFail", 0));
+            ch.setNum("crc_ok", tel.numOr("crcOk", 0));
+            ch.setNum("crc_bad", tel.numOr("crcBad", 0));
+            ch.setNum("emb_ok", tel.numOr("embOk", 0));
+            ch.setNum("emb_fail", tel.numOr("embFail", 0));
+            ch.setNum("emb_lc_ok", tel.numOr("embLcOk", 0));
+            ch.setNum("emb_lc_fail", tel.numOr("embLcFail", 0));
+            ch.setNum("ber", tel.numOr("ber", 0));
+            o.set("channel_fec_counters", ch);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "set_dmr_watch"; t.title = "Watch for DMR calls matching a pattern";
+        t.description = "Create an automation rule that fires when a DMR call ends matching the given pattern: talkgroup and/or slot (matched on the call's key), encrypted calls only, emergency calls only, and/or a minimum duration. action: 'notify' (notification + log, default), 'log' (log only) or 'record' (record the audio). The rule appears in list_alerts and can be removed in View > Automations. Source-ID watches are not possible: call events carry no source id in this build.";
+        t.schema = Schema()
+                       .add("talkgroup", prop("number", "Only calls to this talkgroup."))
+                       .add("slot", prop("number", "Only calls on this timeslot (1 or 2)."))
+                       .add("encrypted_only", prop("boolean", "Only encrypted calls."))
+                       .add("emergency_only", prop("boolean", "Only emergency calls."))
+                       .add("min_duration_s", prop("number", "Only calls at least this long, in seconds."))
+                       .add("action", prop("string", "What the rule does: 'notify' (default), 'log' or 'record'."))
+                       .done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            std::string watchId, err;
+            if (!c.host.setDmrWatch((int)a.numOr("talkgroup", 0), (int)a.numOr("slot", 0), a.boolOr("encrypted_only", false),
+                                    a.boolOr("emergency_only", false), a.numOr("min_duration_s", 0), a.strOr("action", "notify"), watchId, err))
+                throw ToolError(err);
+            Json o = Json::object();
+            o.setStr("watch_id", watchId);
+            o.setBool("active", true);
+            return o;
+        };
+        add(t);
+    }
+    {
+        Tool t;
+        t.name = "get_dmr_channel_timeline"; t.title = "DMR channel activity timeline";
+        t.description = "The DMR channel's recent activity as a timeline (DMR mode only): per time bucket and slot, the busy seconds, the calls started, the talkgroups seen, and same-slot call overlaps (collisions -- possible in direct mode). Built from the call log (last 100 calls), so the window cannot reach further back than the oldest retained call.";
+        t.schema = Schema()
+                       .add("bucket_seconds", prop("number", "Bucket width in seconds (default 10)."))
+                       .add("window_minutes", prop("number", "How far back to build the timeline, in minutes (default 10)."))
+                       .done();
+        t.readOnly = true; t.idempotent = true;
+        t.fn = [](ToolCtx& c, const Json& a) {
+            return hostJson(c.host.dmrTimelineJson(a.numOr("bucket_seconds", 10), a.numOr("window_minutes", 10)));
+        };
+        add(t);
+    }
+
+    {
+        Tool t;
+        t.name = "capture_iq"; t.title = "Voice-triggered IQ capture";
+        t.description = "Capture the radio's raw IQ to .cf32 files (complex float32 I/Q, with a .json sidecar of frequency, sample rate, pre-roll and gaps) in the app's recordings/iq_captures folder. action=arm starts watching: with trigger='voice' (default, DMR mode) a pre-roll ring fed by the engine's IQ tap is kept continuously, and when a voice call starts the ring -- the samples from before the decoder knew about the call -- is flushed to the file and recording continues until the call ends plus post_roll_seconds, so the file holds the complete transmission from its first sample with no clipped start. trigger='manual' records continuously while armed. action=status reports the ring, the tap and the files written; action=disarm stops (finishing any open file). Arming takes over the engine's IQ tap (shared with the self-calibration and reception-doctor captures; a displaced tap shows as tap_stalled). The IQ is the radio's wideband stream at its sample rate: at high rates the 384 MB ring holds less pre-roll than configured -- status reports the true pre_roll_available_s.";
+        t.schema = Schema()
+                       .add("action", prop("string", "What to do: 'arm', 'status' or 'disarm'."), true)
+                       .add("trigger", prop("string", "Arm: 'voice' (default; fire on a DMR voice call) or 'manual' (record while armed)."))
+                       .add("pre_roll_seconds", prop("number", "Arm: seconds of IQ kept before the trigger (default 2, at most 10; byte-capped, see status)."))
+                       .add("post_roll_seconds", prop("number", "Arm: seconds kept after the call ends (default 1, at most 10)."))
+                       .add("max_seconds", prop("number", "Arm: per-file duration cap in seconds (default 120, at most 600)."))
+                       .add("max_mb", prop("number", "Arm: per-file size cap in MB (default 512, at most 4096)."))
+                       .done();
+        t.fn = [](ToolCtx& c, const Json& a) {
+            const std::string action = a.strOr("action");
+            std::string res, err;
+            if (action == "arm") {
+                if (!c.host.armIqCapture(a.strOr("trigger", "voice"), a.numOr("pre_roll_seconds", 2), a.numOr("post_roll_seconds", 1),
+                                         a.numOr("max_seconds", 120), a.numOr("max_mb", 512), res, err))
+                    throw ToolError(err);
+                return hostJson(res);
+            }
+            if (action == "disarm") {
+                if (!c.host.disarmIqCapture(res, err)) throw ToolError(err);
+                return hostJson(res);
+            }
+            if (action == "status") return hostJson(c.host.iqCaptureStatusJson());
+            throw ToolError("action must be 'arm', 'status' or 'disarm'");
+        };
+        add(t);
+    }
+
     return T;
 }
 
