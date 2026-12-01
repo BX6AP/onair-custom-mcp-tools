@@ -3432,33 +3432,6 @@ std::vector<Tool> makeTools() {
 
     {
         Tool t;
-        t.name = "capture_iq"; t.title = "Voice-triggered IQ capture";
-        t.description = "Capture the radio's raw IQ to .cf32 files (complex float32 I/Q, with a .json sidecar of frequency, sample rate, pre-roll and gaps) in the app's recordings/iq_captures folder. action=arm starts watching: with trigger='voice' (default, DMR mode) a pre-roll ring fed by the engine's IQ tap is kept continuously, and when a voice call starts the ring -- the samples from before the decoder knew about the call -- is flushed to the file and recording continues until the call ends plus post_roll_seconds, so the file holds the complete transmission from its first sample with no clipped start. trigger='manual' records continuously while armed. action=status reports the ring, the tap and the files written; action=disarm stops (finishing any open file). Arming takes over the engine's IQ tap (shared with the self-calibration and reception-doctor captures; a displaced tap shows as tap_stalled). The IQ is the radio's wideband stream at its sample rate: at high rates the 384 MB ring holds less pre-roll than configured -- status reports the true pre_roll_available_s.";
-        t.schema = Schema()
-                       .add("action", prop("string", "What to do: 'arm', 'status' or 'disarm'."), true)
-                       .add("trigger", prop("string", "Arm: 'voice' (default; fire on a DMR voice call) or 'manual' (record while armed)."))
-                       .add("pre_roll_seconds", prop("number", "Arm: seconds of IQ kept before the trigger (default 2, at most 10; byte-capped, see status)."))
-                       .add("post_roll_seconds", prop("number", "Arm: seconds kept after the call ends (default 1, at most 10)."))
-                       .add("max_seconds", prop("number", "Arm: per-file duration cap in seconds (default 120, at most 600)."))
-                       .add("max_mb", prop("number", "Arm: per-file size cap in MB (default 512, at most 4096)."))
-                       .done();
-        t.fn = [](ToolCtx& c, const Json& a) {
-            const std::string action = a.strOr("action");
-            std::string res, err;
-            if (action == "arm") {
-                if (!c.host.armIqCapture(a.strOr("trigger", "voice"), a.numOr("pre_roll_seconds", 2), a.numOr("post_roll_seconds", 1),
-                                         a.numOr("max_seconds", 120), a.numOr("max_mb", 512), res, err))
-                    throw ToolError(err);
-                return hostJson(res);
-            }
-            if (action == "disarm") {
-                if (!c.host.disarmIqCapture(res, err)) throw ToolError(err);
-                return hostJson(res);
-            }
-            if (action == "status") return hostJson(c.host.iqCaptureStatusJson());
-            throw ToolError("action must be 'arm', 'status' or 'disarm'");
-        };
-        add(t);
     }
 
     return T;
